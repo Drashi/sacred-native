@@ -58,6 +58,9 @@ NATIVE_CODE: Final = {
     # worldState_lightAt with lightIndex_find and _ftol
     0x0041b510: (((0x0041b510, 1202), (0x0041de70, 61), (0x0084a1f4, 39)), 0x1ba870b6),
 }
+RECORD_LRU: Final = ("(c->r[6] = sacred_record_lru({head}, {stamp}, c->r[2]), c->r[2] = sacred_record_lru_edx, "
+                     "c->r[0] = c->r[1] = {head}, c->eflags_cf = 0, c->eflags_zf = 1, c->eflags_sf = 0, "
+                     "c->eflags_of = 0, c->eflags_af = 0, c->eflags_pf = 1, 1)")
 # A native check in front of an instruction that, when it returns nonzero, continues the guest code at another
 # address of the same function: (target, C condition). The condition may read guest registers and memory but
 # takes no `c` (promote.py keeps the registers in locals across it).
@@ -65,6 +68,10 @@ NATIVE_JUMPS: Final = {
     # renderTileRow: the tile's ground quad build (from `fld [1.0]; fdiv [ebp+0xb60]` to the test after it) is
     # skipped while the ground mesh draws the ground, except for water and lava tiles (type byte [esp+0x64]).
     0x0062b103: (0x0062b7ff, "sacred_ground_skip_build(rd8(c->r[4] + 0x64u))"),
+    # The render record caches' eviction walk (runtime/sacred/native.c, sacred_record_lru): the whole loop, from the
+    # first load of the head to the push after it, in one native walk.
+    0x00635f21: (0x00635f47, RECORD_LRU.format(head="rd32(c->r[3])", stamp="0x54u")),
+    0x00636109: (0x00636131, RECORD_LRU.format(head="rd32(c->r[5])", stamp="0x24u")),
 }
 # The C runtime's _ftol of Sacred.exe, which the x87 runs take in as an operation (x87_fast.Compiler.call): entry ->
 # (length and FNV-1a of its code, offset of its FISTP m64, offset of its RET, instructions a call executes). The
@@ -616,7 +623,9 @@ def generate(module: Module) -> list[str]:
     count = regions = shard_count = 0
     shard_bytes = 0
     prefix = ('#include "x86.h"\n#include "seh.h"\n#include "intrinsics.h"\n' + LOCAL_ACCESSORS +
-              "int sacred_ground_skip_build(uint32_t type);\n")
+              "int sacred_ground_skip_build(uint32_t type);\n"
+              "uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx);\n"
+              "extern uint32_t sacred_record_lru_edx;\n")
     declaration = ('struct GeneratedEntry { uint32_t address; void (*function)(X86*); };\n')
 
     shard_called: set[int] = set()

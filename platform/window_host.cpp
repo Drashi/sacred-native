@@ -1,6 +1,7 @@
 #include "qa.h"
 #include "window_host.h"
 #include "letterbox.h"
+#include "wheel_notches.h"
 #include "display_choice.h"
 #include "display_safe_area.h"
 #include "../runtime/process/memory.h"
@@ -776,10 +777,16 @@ void WindowHost::pump(const SDL_Event* initial) {
             event.value = input.button.button;
             break;
         case SDL_MOUSEWHEEL:
+            // Whole notches from the precise delta (see wheel_notches.h): SDL's own y repeats a smooth-scroll
+            // detent and reports y = 0 between its steps, and the guest acts on every WM_MOUSEWHEEL it gets.
+            event.y = wheel_notches_.feed(input.wheel.preciseY, input.wheel.timestamp);
+            if (!event.y) {
+                continue;
+            }
+
             event.kind = HostEventKind::Wheel;
             event.window = input.wheel.windowID;
             event.x = input.wheel.x;
-            event.y = input.wheel.y;
             break;
         case SDL_KEYDOWN:
         case SDL_KEYUP: {
@@ -1172,6 +1179,7 @@ void WindowHost::inject_wheel(uint32_t window, int y) {
     event.type = SDL_MOUSEWHEEL;
     event.wheel.windowID = window;
     event.wheel.y = y;
+    event.wheel.preciseY = float(y);
     if (SDL_PushEvent(&event) < 0) {
         throw GuestFault("cannot inject native mouse wheel");
     }

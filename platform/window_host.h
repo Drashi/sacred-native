@@ -3,6 +3,7 @@
 #include "app_icon.h"
 #include "renderer.h"
 #include "virtual_cursor.h"
+#include "wheel_notches.h"
 #include <atomic>
 #include <bitset>
 #include <condition_variable>
@@ -218,6 +219,7 @@ private:
     };
     std::map<uint32_t, LogicalWindow> logical_;
     bool fullscreen_key_held_ = false;
+    WheelNotches wheel_notches_;
     void toggle_fullscreen(uint32_t window);
     std::map<uint32_t, std::unique_ptr<Renderer>> renderers_;
     std::deque<HostEvent> events_;

@@ -74,6 +74,10 @@ STAND_INS: Final = frozenset(int(a, 16) for a in re.findall(
     r"^STAND_IN\(\d+, ([0-9a-f]{8})\)", (ROOT / "runtime/granny/native.c").read_text(), re.M)) | {
     # the control and model loops of the animation update, run on several threads by runtime/granny/threads.cpp
     0x10007420, 0x10007500}
+# 16-bit INC/DEC of granny.dll emitted as atomic read-modify-writes: the reference counts [binding+8] and [+0xa] that
+# FUN_100043b0 increments and FUN_10005370 decrements around every sampling of an animation, which helper threads
+# of runtime/granny/threads.cpp do at once for controls that share a binding. Single-threaded the result is the same.
+ATOMIC_RMW16: Final = frozenset({0x100043bd, 0x100043c3, 0x1000538c, 0x10005390})
 # SACRED_DIRECT_CALLS=0 generates the flat form (every CALL and RET through the driver) for comparison.
 DIRECT_CALLS: Final = os.environ.get("SACRED_DIRECT_CALLS", "1") != "0"
 
@@ -381,6 +385,20 @@ def emit_instruction(tr, fn, i: int, ins, live_out, quarantined) -> list[str]:
     return emitted
 
 
+def atomic_rmw16(ins, lines: list[str]) -> list[str]:
+    """An INC or DEC of a 16-bit memory word as one atomic read-modify-write: the old value comes from
+    __atomic_fetch_add (after the ordinary read, which keeps its checks), the store goes."""
+    text = "\n".join(lines)
+    delta = {"INC": "1u", "DEC": "0xffffu"}[ins.mnem.upper()]
+    load, store = "uint32_t a_ = rd16(ad_), b_ = 1u;", "wr16(ad_, (uint16_t)(r_));"
+    if text.count(load) != 1 or text.count(store) != 1:
+        raise SystemExit(f"atomic_rmw16: unexpected code for {ins.addr:#x}")
+
+    text = text.replace(load, "uint32_t a_ = ((void)rd16(ad_), __atomic_fetch_add((uint16_t *)(gm_ + ad_), "
+                        f"(uint16_t){delta}, __ATOMIC_SEQ_CST)), b_ = 1u;").replace(store, "")
+    return text.split("\n")
+
+
 def region_body(tr, fn, instructions: list, leaders: set[int], quarantined: list, hook_lines=None,
                 x87_runs: bool = X87_RUNS) -> list[str]:
     """The labelled statements of one region: per-instruction code, with native-double x87 runs in front of it.
@@ -389,6 +407,10 @@ def region_body(tr, fn, instructions: list, leaders: set[int], quarantined: list
     ticks = tick_points(instructions, fn.fallthrough, leaders)
     n = len(instructions)
     emitted = [emit_instruction(tr, fn, i, ins, live_out, quarantined) for i, ins in enumerate(instructions)]
+    for i, ins in enumerate(instructions):
+        if ins.addr in ATOMIC_RMW16 and tr.image.base == 0x10000000 and ins.mnem.upper() in ("INC", "DEC"):
+            emitted[i] = atomic_rmw16(ins, emitted[i])
+
     hooks = {i: hook for i, ins in enumerate(instructions)
              if hook_lines and (hook := hook_lines(ins, emitted[i])) != ([], [])}
 

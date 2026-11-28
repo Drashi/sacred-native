@@ -13,8 +13,9 @@
 // functions; only the order of iterations of different groups changes. Within a group the order is the list order.
 //
 // Why the result is the original's: no guest memory that an iteration of one group writes is read or written by an
-// iteration of another group. Then every interleaving of the groups gives each iteration the inputs it has in the
-// list order and leaves the same memory (the iterations commute). What an iteration writes outside its stack:
+// iteration of another group, with one exception below that commutes as well. Then every interleaving of the
+// groups gives each iteration the inputs it has in the list order and leaves the same memory. What an iteration
+// writes outside its stack:
 //   control   its own fields ([+0x30], FUN_100016e0; the sampler state from [+0x6c], FUN_1001aa90), the bone records
 //             of its model ([control+0x68]): the root bone [model+0xc] through FUN_10007da0 and every other track's
 //             bone through the control's track map [[control+0x78] + 4i] (FUN_1001b270, FUN_10019020), and the
@@ -25,12 +26,22 @@
 //             the model it is attached to ([model+0x74]) when that one is still stale this frame. It reads the world
 //             matrix of every bone's parent ([bone+0xa8]), which may be a bone of another model.
 // So the groups are:
-//   controls  joined by model and by binding. Checked before every parallel run (else the original loop runs):
-//             every track map points into the control's own model; every binding's [+8] is at least 1, so with the
-//             control's own reference it never reaches zero inside the loop and the freeing release path
-//             (FUN_10005000: the binding cache, operator delete) never runs; only animation controls (vtable
-//             0x1005cb70) and timer controls (vtable 0x1005c9bc, whose advance writes only FUN_100016e0's fields)
-//             take part.
+//   controls  joined by model (and by the models their track maps reach). Controls of different models may share a
+//             binding: its counters are the exception.
+//             The generator makes those four INC/DEC atomic (tools/lift/generate.py ATOMIC_RMW16), and the only other
+//             access in the loop is FUN_10005370's test of [+8] for zero after its decrement. Each sampling
+//             decrements only after its own increment, so in every interleaving every value is at least the value
+//             at the start; with that at least 1 the freeing path (FUN_10005000: the binding cache, operator delete)
+//             never runs, as in the list order, and the counters end where they started, as in the list order.
+//             Checked before every parallel run (else the original loop runs): every binding's [+8] is at least 1
+//             and neither counter can wrap; only animation controls (vtable 0x1005cb70), pose controls (vtable
+//             0x1005ca60: FUN_10019e20 copies or blends the entries of a pose, [control+0x60], read only, into the
+//             bones of its track map [control+0x80] of the model [control+0x70]; no counters) and timer controls
+//             (vtable 0x1005c9bc, whose advance writes only FUN_100016e0's fields) take part. A track map entry may
+//             point into another model (of the scene list or of a control): that model joins the control's group;
+//             an entry that points into no such model joins the controls that write the same record or one that
+//             overlaps it; an entry whose record overlaps a known bone array otherwise sends the frame to the
+//             original loop.
 //             Destroying a control (the loop's tail) frees memory and unlinks list nodes; it is never done in
 //             parallel: every control that frees itself must stay active at t1 (by the fields FUN_100013a0 reads:
 //             [+8], [+0x18], [+0x20], [+0x28] and the class's length field), else the frame runs the original loop.
@@ -85,7 +96,7 @@ namespace {
 constexpr uint32_t control_loop = 0x10007420u, model_loop = 0x10007500u;
 constexpr uint32_t control_active = 0x100013a0u, control_advance = 0x100016e0u, model_update = 0x10008460u;
 constexpr uint32_t control_auto_free = 0x100013f0u;
-constexpr uint32_t vtable_animation = 0x1005cb70u, vtable_timer = 0x1005c9bcu;
+constexpr uint32_t vtable_animation = 0x1005cb70u, vtable_timer = 0x1005c9bcu, vtable_pose = 0x1005ca60u;
 constexpr uint32_t frame_counter = 0x1006dc54u, updating_flag = 0x1006dc58u;
 constexpr uint32_t bone_stride = 0x12c;
 // Return addresses of the calls in the original loops.
@@ -94,12 +105,13 @@ constexpr uint32_t after_active_t0 = 0x10007458u, after_advance = 0x10007477u, a
 constexpr uint32_t edx_untouched = 0xed0c0de5u;
 // The code the argument above is about: (address, length) pairs, FNV-1a over them in this order.
 constexpr uint32_t pinned_code[][2] = {
-    {0x10007080u, 0x39}, {0x10007420u, 0xda},  {0x10007500u, 0x6f}, {0x100013a0u, 0x38},
-    {0x100013f0u, 4},    {0x100016e0u, 0x148}, {0x10008460u, 0x70}, {0x1001aa90u, 0x14f},
-    {0x100043b0u, 0x26}, {0x10005370u, 0x31},  {0x10007da0u, 0x16}, {0x10021690u, 0x35},
-    {0x1001aa80u, 6},    {0x100197e0u, 4},     {0x1005cb70u, 12},   {0x1005c9bcu, 12},
+    {0x10007080u, 0x39},  {0x10007420u, 0xda}, {0x10007500u, 0x6f},  {0x100013a0u, 0x38}, {0x100013f0u, 4},
+    {0x100016e0u, 0x148}, {0x10008460u, 0x70}, {0x1001aa90u, 0x14f}, {0x100043b0u, 0x26}, {0x10005370u, 0x31},
+    {0x10007da0u, 0x16},  {0x10021690u, 0x35}, {0x1001aa80u, 6},     {0x100197e0u, 4},    {0x1005cb70u, 12},
+    {0x1005c9bcu, 12},    {0x10019e20u, 0xe1}, {0x10019e10u, 4},     {0x100198d0u, 4},    {0x10019940u, 0xd},
+    {0x100198c0u, 4},     {0x10019010u, 0xf},  {0x10019020u, 0xd},   {0x1005ca60u, 12},   {0x1001b270u, 0xfc},
 };
-constexpr uint32_t pinned_hash = 0x29b8cbc7u;
+constexpr uint32_t pinned_hash = 0x6d9d4d2cu;
 
 enum class Mode { off, on, verify };
 Mode g_mode = Mode::off;
@@ -477,6 +489,11 @@ void count(int which, const Phase* p, int fallback) {
 }
 
 // ------------------------------------------------------------------------------------------------ the control loop
+// The field the class's vtable +4 returns: FUN_1001aa80, FUN_100197e0, FUN_10019e10.
+uint32_t length_field(uint32_t vtable) {
+    return vtable == vtable_animation ? 0x80u : vtable == vtable_pose ? 0x68u : 0x60u;
+}
+
 // Whether FUN_100013a0 holds for `control` at t: [+8] set and [+0x28] * (length / [+0x20]) + [+0x18] > t, the
 // length being the class's field read by vtable +4. 0: inactive, 1: active, -1: too close to tell from C doubles.
 int predicted_active(Memory& m, uint32_t control, uint32_t vtable, double t) {
@@ -484,7 +501,7 @@ int predicted_active(Memory& m, uint32_t control, uint32_t vtable, double t) {
         return 0;
     }
 
-    const double length = rdf64(m, control + (vtable == vtable_animation ? 0x80u : 0x60u));
+    const double length = rdf64(m, control + length_field(vtable));
     const double v = rdf64(m, control + 0x28) * (length / rdf64(m, control + 0x20)) + rdf64(m, control + 0x18);
     const double margin = 1e-9 * (1.0 + (t < 0 ? -t : t));
     if (v > t + margin) {
@@ -505,31 +522,67 @@ struct ActiveFields {
 
 ActiveFields active_fields(Memory& m, uint32_t control, uint32_t vtable) {
     return {rd8(m, control + 8), rdf64(m, control + 0x18), rdf64(m, control + 0x20), rdf64(m, control + 0x28),
-            rdf64(m, control + (vtable == vtable_animation ? 0x80u : 0x60u))};
+            rdf64(m, control + length_field(vtable))};
 }
 
-// FUN_1001aa90 writes the bones it samples through the control's track map ([control+0x6c]): FUN_1001b270 takes
-// the bone of track i (1 <= i < [tracks+0x1c], tracks = [binding+4] & ~3) from [[control+0x78] + 4i] (FUN_10019020),
-// and the root through FUN_10007da0, index [model+0xc] into the model's own bone array. True when every one of
-// them is a bone of `model`, so that the control writes no other model's bones.
-bool maps_into_model(Memory& m, uint32_t control, uint32_t model, uint32_t binding) {
-    const uint32_t bones = rd32(m, model + 0x18), count = rd32(m, model + 0x10);
-    const uint32_t end = bones + count * bone_stride;
-    if (rd32(m, model + 0xc) >= count) {
-        return false;
+// The bone arrays of the scene's models ([scene+0x10]) and of the controls' models, sorted, to find the model a bone
+// pointer belongs to.
+struct BoneRange {
+    uint32_t begin, end, model;
+};
+
+uint32_t model_of_bone(const std::vector<BoneRange>& ranges, uint32_t bone) {
+    auto it = std::upper_bound(ranges.begin(), ranges.end(), bone,
+                               [](uint32_t v, const BoneRange& r) { return v < r.begin; });
+    if (it == ranges.begin() || bone >= (it - 1)->end || (bone - (it - 1)->begin) % bone_stride) {
+        return 0;
     }
 
-    const uint32_t tracks = rd32(m, binding + 4) & ~3u, map = rd32(m, control + 0x78);
-    const uint32_t n = rd32(m, tracks + 0x1c);
+    return (it - 1)->model;
+}
+
+// The bones a control writes through its track map: entries [map + 4i] for first <= i < n (FUN_10019020). A bone of
+// another known model joins that model to the control's group; a bone of no known model joins the
+// group of the other controls that write that record or one it overlaps (`loose`, joined in plan_controls); a record
+// that overlaps a scene model's bone array without being one of
+// its bones sends the frame to the original loop.
+bool track_map_models(Memory& m, const std::vector<BoneRange>& ranges, Union& u, std::vector<uint32_t>& loose,
+                      uint32_t control, uint32_t model, uint32_t map, uint32_t first, uint32_t n) {
     if (n > 4096) {
         return false;
     }
 
-    for (uint32_t i = 1; i < n; ++i) {
+    const uint32_t bones = rd32(m, model + 0x18), end = bones + rd32(m, model + 0x10) * bone_stride;
+    for (uint32_t i = first; i < n; ++i) {
         const uint32_t bone = rd32(m, map + 4 * i);
-        if (bone && (bone < bones || bone >= end || (bone - bones) % bone_stride)) {
-            return false;
+        if (!bone || (bone >= bones && bone < end && (bone - bones) % bone_stride == 0)) {
+            continue;
         }
+
+        uint32_t other = model_of_bone(ranges, bone);
+        if (!other) {
+            // A bone of no model of this scene: no control of the scene reaches it through its own model, so the
+            // controls that write such bones only have to stay together (one key for all of them), unless the
+            // record overlaps a scene model's bone array.
+            auto it = std::lower_bound(ranges.begin(), ranges.end(), bone,
+                                       [](const BoneRange& r, uint32_t v) { return r.end <= v; });
+            if (it != ranges.end() && it->begin < bone + bone_stride) {
+                static int shown;
+                if (shown++ < 8) {
+                    std::fprintf(stderr,
+                                 "GRANNY_THREADS_DIAG control %08x model %08x track %u/%u bone %08x overlaps model "
+                                 "%08x\n",
+                                 control, model, i, n, bone, it->model);
+                }
+
+                return false;
+            }
+
+            loose.push_back(bone); // its own key; records closer than a bone apart are joined afterwards
+            other = bone;
+        }
+
+        u.join(model, other);
     }
 
     return true;
@@ -553,6 +606,43 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
     static Union u;
     u.clear();
     std::unordered_map<uint32_t, unsigned> binding_uses;
+    static std::vector<BoneRange> ranges;
+    static std::vector<uint32_t> loose; // track map bones of no known model
+    ranges.clear();
+    loose.clear();
+    for (uint32_t node = rd32(m, p.scene + 0x10), n = 0; node != p.scene + 0x10 && n < 100000;
+         node = rd32(m, node), ++n) {
+        const uint32_t model = rd32(m, node + 8) & ~3u, count = rd32(m, model + 0x10);
+        if (count && count < 4096) {
+            const uint32_t bones = rd32(m, model + 0x18);
+            ranges.push_back({bones, bones + count * bone_stride, model});
+        }
+    }
+
+    // And the models of the controls, which the scene need not list.
+    for (uint32_t node = rd32(m, head), n = 0; node != head && n < 100000; node = rd32(m, node), ++n) {
+        const uint32_t control = rd32(m, node + 8) & ~3u, vtable = rd32(m, control);
+        const uint32_t model = vtable == vtable_animation ? rd32(m, control + 0x68)
+                               : vtable == vtable_pose    ? rd32(m, control + 0x70)
+                                                          : 0;
+        const uint32_t count = model ? rd32(m, model + 0x10) : 0;
+        if (count && count < 4096) {
+            const uint32_t bones = rd32(m, model + 0x18);
+            ranges.push_back({bones, bones + count * bone_stride, model});
+        }
+    }
+
+    std::sort(ranges.begin(), ranges.end(), [](const BoneRange& a, const BoneRange& b) { return a.begin < b.begin; });
+    ranges.erase(
+        std::unique(ranges.begin(), ranges.end(),
+                    [](const BoneRange& a, const BoneRange& b) { return a.begin == b.begin && a.model == b.model; }),
+        ranges.end());
+    for (size_t i = 1; i < ranges.size(); ++i) {
+        if (ranges[i].begin < ranges[i - 1].end) {
+            return 5; // bone arrays that overlap: nothing to go by
+        }
+    }
+
     for (uint32_t node = rd32(m, head); node != head; node = rd32(m, node)) {
         if (controls.size() > 100000) {
             return 4;
@@ -560,7 +650,7 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
 
         const uint32_t control = rd32(m, node + 8) & ~3u;
         const uint32_t vtable = rd32(m, control);
-        if (vtable != vtable_animation && vtable != vtable_timer) {
+        if (vtable != vtable_animation && vtable != vtable_timer && vtable != vtable_pose) {
             return 1;
         }
 
@@ -573,19 +663,36 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
         }
 
         controls.push_back(control);
+        keys.push_back(control);
         if (vtable == vtable_animation) {
+            // FUN_1001aa90: the root bone [model+0xc] of the model's own array (FUN_10007da0), then tracks 1.. of the
+            // binding's track list ([[binding+4] & ~3], count at +0x1c) through the map [control+0x78]
+            // (FUN_1001b270).
             const uint32_t model = rd32(m, control + 0x68), binding = rd32(m, control + 0x60);
-            if (rd8(m, model + 0x6c) && !maps_into_model(m, control, model, binding)) {
+            u.join(control, model);
+            if (rd8(m, model + 0x6c)) {
+                const uint32_t tracks = rd32(m, binding + 4) & ~3u;
+                if (rd32(m, model + 0xc) >= rd32(m, model + 0x10) ||
+                    !track_map_models(m, ranges, u, loose, control, model, rd32(m, control + 0x78), 1,
+                                      rd32(m, tracks + 0x1c))) {
+                    return 5;
+                }
+            }
+
+            ++binding_uses[binding];
+            costs.push_back(rd8(m, model + 0x6c) ? 1 + rd32(m, model + 0x10) : 1);
+        } else if (vtable == vtable_pose) {
+            // FUN_10019e20: entries 0.. of the pose [control+0x60] (count at +0x10, read only) into the bones of the
+            // map [control+0x80] (FUN_10019020 on [control+0x74]) of the model [control+0x70].
+            const uint32_t model = rd32(m, control + 0x70);
+            u.join(control, model);
+            if (rd8(m, model + 0x6c) && !track_map_models(m, ranges, u, loose, control, model, rd32(m, control + 0x80),
+                                                          0, rd32(m, rd32(m, control + 0x60) + 0x10))) {
                 return 5;
             }
 
-            u.join(control, model);
-            u.join(control, binding);
-            ++binding_uses[binding];
-            keys.push_back(control);
             costs.push_back(rd8(m, model + 0x6c) ? 1 + rd32(m, model + 0x10) : 1);
         } else {
-            keys.push_back(control);
             costs.push_back(1);
         }
     }
@@ -593,9 +700,16 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
     for (const auto& [binding, uses] : binding_uses) {
         const uint32_t a = rd16(m, binding + 8), b = rd16(m, binding + 10);
         // [+8] is the count FUN_10005370 tests for zero; [+0xa] (0 while no sampling is under way) only must not
-        // wrap.
+        // wrap. Every control may have its sampling under way at once.
         if (a < 1 || a + uses > 0xffffu || b + uses > 0xffffu) {
             return 3;
+        }
+    }
+
+    std::sort(loose.begin(), loose.end());
+    for (size_t i = 1; i < loose.size(); ++i) {
+        if (loose[i] - loose[i - 1] < bone_stride) {
+            u.join(loose[i], loose[i - 1]);
         }
     }
 

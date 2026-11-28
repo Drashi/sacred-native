@@ -19,6 +19,10 @@ struct FontFace {
 FontFace match_font(FT_Library library, const std::string& family, uint32_t weight, bool italic,
                     const std::vector<std::string>& resources);
 
+// Starts the one scan of the system font directories on a thread of its own, so that the first CreateFont of a
+// session (in the middle of play, ~25-40 ms) does not do it; match_font waits for it if it is still running.
+void scan_system_fonts_soon();
+
 // System font directories searched (SACRED_FONT_DIRS, ':'-separated, replaces them when set).
 std::vector<std::string> system_font_directories();
 }

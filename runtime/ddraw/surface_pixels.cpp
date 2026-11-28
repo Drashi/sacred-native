@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 namespace sacred {
@@ -171,6 +172,36 @@ void unpack_rows(const PixelImage& image, PixelRect area, const FormatCodec& c, 
     }
 }
 
+// 16-bit formats: every possible pixel's RGBA bytes in one table (256 KB a format, made on first use from the
+// channel tables, so bit-exact with unpack_rows<2>): one lookup a pixel. Texture uploads run on the game thread
+// while a new area loads, and this conversion was a third of those frames' time.
+const std::array<uint32_t, 65536>& rgba_table(PixelFormat format, const FormatCodec& c) {
+    static std::array<uint32_t, 65536> tables[3];
+    static std::once_flag once[3];
+    const unsigned index = format == PixelFormat::Rgb565 ? 0 : format == PixelFormat::Argb1555 ? 1 : 2;
+    std::call_once(once[index], [&] {
+        for (uint32_t value = 0; value < 65536; ++value) {
+            uint8_t rgba[4];
+            for (unsigned channel = 0; channel < 4; ++channel) {
+                const ChannelCodec& ch = c.channels[channel];
+                rgba[channel] = ch.expand[(value & ch.mask) >> ch.offset];
+            }
+
+            std::memcpy(&tables[index][value], rgba, 4);
+        }
+    });
+    return tables[index];
+}
+
+void unpack_rows_16(const PixelImage& image, PixelRect area, const std::array<uint32_t, 65536>& table, uint8_t* out) {
+    for (uint32_t y = area.top; y < uint32_t(area.bottom); ++y) {
+        const uint8_t* row = image.pixels.data() + size_t(y) * image.pitch + size_t(area.left) * 2;
+        for (uint32_t x = area.left; x < uint32_t(area.right); ++x, row += 2, out += 4) {
+            std::memcpy(out, &table[uint32_t(row[0]) | uint32_t(row[1]) << 8], 4);
+        }
+    }
+}
+
 template <unsigned Bytes> void pack_rows(PixelImage& image, const uint8_t* in, const FormatCodec& c) {
     for (uint32_t y = 0; y < image.height; ++y) {
         uint8_t* row = image.pixels.data() + size_t(y) * image.pitch;
@@ -203,7 +234,7 @@ std::vector<uint8_t> unpack(const PixelImage& image, PixelRect area) {
     if (image.format == PixelFormat::Xrgb8888 || image.format == PixelFormat::Argb8888) {
         unpack_rows_8888(image, area, image.format == PixelFormat::Argb8888, result.data());
     } else if (bytes == 2) {
-        unpack_rows<2>(image, area, c, result.data());
+        unpack_rows_16(image, area, rgba_table(image.format, c), result.data());
     } else {
         unpack_rows<4>(image, area, c, result.data());
     }

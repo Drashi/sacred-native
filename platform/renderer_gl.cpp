@@ -126,8 +126,11 @@ class GlRenderer final : public Renderer {
     std::map<uint32_t, Surface> surfaces_;
     GLuint program_ = 0, vao_ = 0, vertices_ = 0, indices_ = 0;
     // The vertices of every DrawItem::mesh share one buffer (the arena) and one vertex array; a mesh is a range of
-    // it, drawn with its offset as base vertex. One index buffer of quads serves them all. Ranges are taken from the
-    // top; when the top reaches the end, the live ranges are packed into a new buffer twice their size.
+    // it, drawn with its offset as base vertex. One index buffer of quads serves them all. A range a mesh leaves (it
+    // grew, or the mesh was destroyed) is free for the next mesh that fits it; other ranges are taken from the top, and
+    // when the top reaches the end, the live ranges are packed into a new buffer twice their size. Without the reuse
+    // the arena filled up every few dozen seconds of running through the world, and each packing (re-uploading every
+    // live mesh, 30-70 ms) stalled a frame.
     // Each mesh keeps its vertices here too: Apple's GL does not implement glCopyBufferSubData ("gldCopyBufferSubData:
     // NEEDS IMPLEMENTATION", the copy is dropped), so growing a range or packing the arena uploads them again.
     struct Mesh {
@@ -137,17 +140,36 @@ class GlRenderer final : public Renderer {
     std::unordered_map<uint32_t, Mesh> meshes_;
     GLuint arena_ = 0, arena_vao_ = 0, skin_vao_ = 0; // skin_vao_: the arena's vertices with the batch's indices
     uint32_t arena_capacity_ = 0, arena_top_ = 0;
+    std::multimap<uint32_t, uint32_t> free_ranges_; // capacity -> offset of ranges no mesh uses
+    void arena_free(uint32_t offset, uint32_t capacity) {
+        if (capacity) {
+            free_ranges_.emplace(capacity, offset);
+        }
+    }
     std::vector<GLsizei> multi_counts_;
     std::vector<const void*> multi_offsets_;
     std::vector<GLint> multi_bases_;
-    uint32_t arena_take(uint32_t count) {
+    // A range of at least `count` vertices; its actual size goes to *capacity (a reused range may be larger).
+    uint32_t arena_take(uint32_t count, uint32_t* capacity_out) {
+        // A free range up to twice the size asked for; a larger one is left for a larger mesh.
+        auto reuse = free_ranges_.lower_bound(count);
+        if (reuse != free_ranges_.end() && reuse->first / 2 <= count) {
+            const uint32_t at = reuse->second;
+            *capacity_out = reuse->first;
+            free_ranges_.erase(reuse);
+            return at;
+        }
+
+        *capacity_out = count;
         if (arena_top_ + count > arena_capacity_) {
             uint64_t live = 0;
             for (const auto& mesh : meshes_) {
                 live += mesh.second.capacity;
             }
 
-            const uint64_t wanted = std::max<uint64_t>((live + count) * 2, 1u << 16);
+            // At least 512 Ki vertices (38 MB): the ranges of a town and the regions around it (~18 MB live after a
+            // couple of minutes of running) then fit without packing again.
+            const uint64_t wanted = std::max<uint64_t>((live + count) * 2, 1u << 19);
             if (wanted > 0xffffffffull / sizeof(RenderVertex)) {
                 throw GuestFault("ground mesh arena too large");
             }
@@ -173,6 +195,7 @@ class GlRenderer final : public Renderer {
                 glDeleteBuffers(1, &arena_);
             }
 
+            free_ranges_.clear();
             arena_ = buffer;
             arena_capacity_ = capacity;
             arena_top_ = top;
@@ -207,6 +230,23 @@ class GlRenderer final : public Renderer {
     // rows below the lights (x, y, radius), 256 a row.
     GLuint ground_light_ = 0;
     bool ground_lit_applied_ = false;
+    // DrawBatch::skin_rows as a buffer texture (RGBA32F, one vec4 a texel) on unit 3, which nothing else uses.
+    GLuint bone_buffer_ = 0, bone_texture_ = 0;
+    void bone_rows_upload(const std::vector<float>& rows) {
+        if (!bone_buffer_) {
+            glGenBuffers(1, &bone_buffer_);
+            glGenTextures(1, &bone_texture_);
+        }
+
+        glBindBuffer(GL_TEXTURE_BUFFER, bone_buffer_);
+        glBufferData(GL_TEXTURE_BUFFER, rows.size() * sizeof(float), rows.data(), GL_STREAM_DRAW);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_BUFFER, bone_texture_);
+        glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, bone_buffer_);
+        glActiveTexture(GL_TEXTURE0);
+        applied_.unit = GL_TEXTURE0;
+    }
+
     std::vector<float> ground_pixels_;
     void ground_light_upload(const GroundLight& light) {
         if (light.ramp.size() != 256 * 3 || light.lights.size() % 3 || light.lights.size() > 1024 * 3) {
@@ -521,6 +561,11 @@ public:
         glDeleteProgram(program_);
         if (ground_light_) {
             glDeleteTextures(1, &ground_light_);
+        }
+
+        if (bone_buffer_) {
+            glDeleteTextures(1, &bone_texture_);
+            glDeleteBuffers(1, &bone_buffer_);
         }
 
         glDeleteProgram(resample_program_);
@@ -933,6 +978,7 @@ public:
             integer("texture0", 0);
             integer("texture1", 1);
             integer("groundLight", 2);
+            integer("boneRows", 3);
             glActiveTexture(GL_TEXTURE0);
             applied_.unit = GL_TEXTURE0;
         }
@@ -1257,11 +1303,16 @@ public:
         std::copy(vertices.begin(), vertices.end(), mesh.vertices.begin() + first);
         glBindVertexArray(vao_);
         if (end > mesh.capacity) {
-            // A larger range (a ground group holds ~10 quads), with all the mesh's vertices uploaded there. If the
-            // arena is packed for it, the old range moves along and is dropped at the next packing.
-            const uint32_t capacity = std::max<uint32_t>(end + end / 2, std::max<uint32_t>(mesh.capacity * 2, 64));
+            // A larger range (a ground group holds ~10 quads), with all the mesh's vertices uploaded there; the old
+            // range is free for another mesh.
+            const uint32_t wanted = std::max<uint32_t>(end + end / 2, std::max<uint32_t>(mesh.capacity * 2, 64));
+            const uint32_t old_capacity = mesh.capacity;
+            quad_index_room((wanted + 3) / 4); // before the take: a first packing binds the quad indices
+            uint32_t capacity = 0;
+            const uint32_t offset = arena_take(wanted, &capacity);
+            arena_free(mesh.offset, old_capacity); // after the take: a packing has moved the old range too
             quad_index_room((capacity + 3) / 4);
-            mesh.offset = arena_take(capacity);
+            mesh.offset = offset;
             mesh.capacity = capacity;
             glBindBuffer(GL_ARRAY_BUFFER, arena_);
             glBufferSubData(GL_ARRAY_BUFFER, size_t(mesh.offset) * sizeof(RenderVertex),
@@ -1282,7 +1333,8 @@ public:
             return;
         }
 
-        meshes_.erase(found); // its range comes back when the arena is next packed
+        arena_free(found->second.offset, found->second.capacity);
+        meshes_.erase(found);
     }
 
     void draw(const DrawBatch& batch) override {
@@ -1309,6 +1361,10 @@ public:
         bool ground_sent = false; // this batch's ground light is in the uniforms
         if (batch.ground_light.on) {
             ground_light_upload(batch.ground_light);
+        }
+
+        if (!batch.skin_rows.empty()) {
+            bone_rows_upload(batch.skin_rows);
         }
 
         try {
@@ -1369,7 +1425,7 @@ public:
                         mesh_applied_ = true;
                     }
 
-                    glUniform4fv(uniform("meshTransform"), 1, item.mesh_transform);
+                    glVertexAttrib4fv(6, item.mesh_transform);
                     if (item.mesh_lit) {
                         const GroundLight& light = batch.ground_light;
                         if (!light.on) {
@@ -1388,7 +1444,7 @@ public:
                             ground_sent = true;
                         }
 
-                        glUniform2fv(uniform("groundOffset"), 1, item.mesh_light);
+                        glVertexAttrib2fv(7, item.mesh_light);
                     } else if (ground_lit_applied_) {
                         glUniform2i(uniform("groundLit"), 0, 0);
                         ground_lit_applied_ = false;
@@ -1452,8 +1508,7 @@ public:
                     }
 
                     integer("skinNormalize", item.skin_normalize ? 1 : 0);
-                    glUniform4fv(uniform("bones"), GLsizei(item.skin_bones * 3),
-                                 &batch.skin_rows[size_t(item.skin_first) * 4]);
+                    integer("boneBase", GLint(item.skin_first));
                 } else if (skin_applied_) {
                     integer("skinOn", 0);
                     skin_applied_ = false;

@@ -8,21 +8,28 @@ layout(location=2) in vec4 diffuse;
 layout(location=3) in vec4 specular;
 layout(location=4) in vec2 uv0;
 layout(location=5) in vec2 uv1;
+// A ground mesh's placement (meshOn): a constant attribute (glVertexAttrib4fv, no array), not a uniform. Apple's GL
+// copies the whole default uniform block for every draw call after a uniform changed (~1 us a call), and every mesh
+// draw has its own placement.
+layout(location=6) in vec4 meshTransform;
+layout(location=7) in vec2 groundOffset; // a lit ground mesh's offset (groundLit), constant like meshTransform
 uniform mat4 world, view, projection, texMatrix0, texMatrix1;
 uniform ivec2 texCount;
 uniform vec4 viewport;
 uniform float pixelBias;
 uniform int transformed, lighting, colorVertex, hasDiffuse, hasSpecular;
 uniform int meshOn;
-uniform vec4 meshTransform;
 uniform ivec2 groundLit;
 uniform vec4 groundView;
-uniform vec2 groundOffset;
 uniform ivec2 groundCorners[4];
 uniform sampler2D groundLight;
 uniform int skinOn, skinNormalize, skinColorOn;
 uniform vec4 skinColor;
-uniform vec4 bones[192];
+// The batch's bone rows (DrawBatch::skin_rows, three a bone) in a buffer texture uploaded once per batch; a skinned
+// draw starts at boneBase. As a uniform array (bones[192]) they made the default uniform block 3 KB bigger, and
+// every draw call after any uniform change paid for copying it.
+uniform samplerBuffer boneRows;
+uniform int boneBase;
 uniform int normalizeNormals, localViewer, specularEnable;
 uniform ivec4 materialSources;
 uniform vec4 material[4];
@@ -81,7 +88,7 @@ void main() {
             float w=specular[k];
             if (w==0.0) continue;
             int b=3*((int(uv1.x+0.5)>>(6*k))&63);
-            vec4 r0=bones[b], r1=bones[b+1], r2=bones[b+2];
+            vec4 r0=texelFetch(boneRows,boneBase+b), r1=texelFetch(boneRows,boneBase+b+1), r2=texelFetch(boneRows,boneBase+b+2);
             objectPosition+=w*vec3(dot(r0.xyz,position.xyz)+r0.w,dot(r1.xyz,position.xyz)+r1.w,dot(r2.xyz,position.xyz)+r2.w);
             objectNormal+=w*vec3(dot(r0.xyz,normal),dot(r1.xyz,normal),dot(r2.xyz,normal));
         }

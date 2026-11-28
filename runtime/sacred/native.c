@@ -478,3 +478,44 @@ void sacred_native_006292c0(X86* c) {
     c->eip = 0x006292c0u;
     region_006291c5(c);
 }
+
+/* The least recently used entry of a render record cache (0x635e50: stamp +0x54, 0x635fe0: stamp +0x10 records,
+ * stamp +0x24), as the eviction loop finds it once the cache is full: the first node in key order with the smallest
+ * stamp, walking from head->left with the tree successor 0x833de0 (right +0xc then left +8, else up the parents
+ * +4). The generated loop calls that successor once a node, and a cache of 0x5000 (HD) entries made every miss a
+ * walk of 20 K calls: entering a new area missed often enough for 30-50 ms frames. A NATIVE_JUMPS check in front
+ * of the loop (generate.py) runs this and continues after it with the registers the loop leaves: ESI the node,
+ * EAX = ECX = the head, EDX what the last successor call left in it (sacred_record_lru_edx, unchanged for an empty
+ * map), the flags of the final CMP EAX,ECX. */
+uint32_t sacred_record_lru_edx;
+uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx) {
+    uint32_t esi = rd32(head + 8), node = esi;
+    sacred_record_lru_edx = edx;
+    while (node != head) {
+        if (rd32(node + stamp) < rd32(esi + stamp)) {
+            esi = node;
+        }
+
+        uint32_t next = rd32(node + 0xc);
+        if (next) {
+            for (uint32_t left = rd32(next + 8); left; left = rd32(next + 8)) {
+                next = left;
+            }
+
+            sacred_record_lru_edx = next; /* the successor's EDX: the last node it loaded */
+        } else {
+            uint32_t x = node, parent = rd32(x + 4);
+            while (x == rd32(parent + 0xc)) {
+                x = parent;
+                parent = rd32(parent + 4);
+            }
+
+            sacred_record_lru_edx = rd32(x + 0xc); /* the successor's EDX: the right child it compared */
+            next = sacred_record_lru_edx != parent ? parent : x;
+        }
+
+        node = next;
+    }
+
+    return esi;
+}

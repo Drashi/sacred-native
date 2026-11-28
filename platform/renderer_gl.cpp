@@ -207,6 +207,23 @@ class GlRenderer final : public Renderer {
     // rows below the lights (x, y, radius), 256 a row.
     GLuint ground_light_ = 0;
     bool ground_lit_applied_ = false;
+    // DrawBatch::skin_rows as a buffer texture (RGBA32F, one vec4 a texel) on unit 3, which nothing else uses.
+    GLuint bone_buffer_ = 0, bone_texture_ = 0;
+    void bone_rows_upload(const std::vector<float>& rows) {
+        if (!bone_buffer_) {
+            glGenBuffers(1, &bone_buffer_);
+            glGenTextures(1, &bone_texture_);
+        }
+
+        glBindBuffer(GL_TEXTURE_BUFFER, bone_buffer_);
+        glBufferData(GL_TEXTURE_BUFFER, rows.size() * sizeof(float), rows.data(), GL_STREAM_DRAW);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_BUFFER, bone_texture_);
+        glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, bone_buffer_);
+        glActiveTexture(GL_TEXTURE0);
+        applied_.unit = GL_TEXTURE0;
+    }
+
     std::vector<float> ground_pixels_;
     void ground_light_upload(const GroundLight& light) {
         if (light.ramp.size() != 256 * 3 || light.lights.size() % 3 || light.lights.size() > 1024 * 3) {
@@ -521,6 +538,11 @@ public:
         glDeleteProgram(program_);
         if (ground_light_) {
             glDeleteTextures(1, &ground_light_);
+        }
+
+        if (bone_buffer_) {
+            glDeleteTextures(1, &bone_texture_);
+            glDeleteBuffers(1, &bone_buffer_);
         }
 
         glDeleteProgram(resample_program_);
@@ -933,6 +955,7 @@ public:
             integer("texture0", 0);
             integer("texture1", 1);
             integer("groundLight", 2);
+            integer("boneRows", 3);
             glActiveTexture(GL_TEXTURE0);
             applied_.unit = GL_TEXTURE0;
         }
@@ -1311,6 +1334,10 @@ public:
             ground_light_upload(batch.ground_light);
         }
 
+        if (!batch.skin_rows.empty()) {
+            bone_rows_upload(batch.skin_rows);
+        }
+
         try {
             for (const auto& item : batch.items) {
                 if (item.mesh) {
@@ -1369,7 +1396,7 @@ public:
                         mesh_applied_ = true;
                     }
 
-                    glUniform4fv(uniform("meshTransform"), 1, item.mesh_transform);
+                    glVertexAttrib4fv(6, item.mesh_transform);
                     if (item.mesh_lit) {
                         const GroundLight& light = batch.ground_light;
                         if (!light.on) {
@@ -1388,7 +1415,7 @@ public:
                             ground_sent = true;
                         }
 
-                        glUniform2fv(uniform("groundOffset"), 1, item.mesh_light);
+                        glVertexAttrib2fv(7, item.mesh_light);
                     } else if (ground_lit_applied_) {
                         glUniform2i(uniform("groundLit"), 0, 0);
                         ground_lit_applied_ = false;
@@ -1452,8 +1479,7 @@ public:
                     }
 
                     integer("skinNormalize", item.skin_normalize ? 1 : 0);
-                    glUniform4fv(uniform("bones"), GLsizei(item.skin_bones * 3),
-                                 &batch.skin_rows[size_t(item.skin_first) * 4]);
+                    integer("boneBase", GLint(item.skin_first));
                 } else if (skin_applied_) {
                     integer("skinOn", 0);
                     skin_applied_ = false;

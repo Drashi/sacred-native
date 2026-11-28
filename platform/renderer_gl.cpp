@@ -126,8 +126,11 @@ class GlRenderer final : public Renderer {
     std::map<uint32_t, Surface> surfaces_;
     GLuint program_ = 0, vao_ = 0, vertices_ = 0, indices_ = 0;
     // The vertices of every DrawItem::mesh share one buffer (the arena) and one vertex array; a mesh is a range of
-    // it, drawn with its offset as base vertex. One index buffer of quads serves them all. Ranges are taken from the
-    // top; when the top reaches the end, the live ranges are packed into a new buffer twice their size.
+    // it, drawn with its offset as base vertex. One index buffer of quads serves them all. A range a mesh leaves (it
+    // grew, or the mesh was destroyed) is free for the next mesh that fits it; other ranges are taken from the top, and
+    // when the top reaches the end, the live ranges are packed into a new buffer twice their size. Without the reuse
+    // the arena filled up every few dozen seconds of running through the world, and each packing (re-uploading every
+    // live mesh, 30-70 ms) stalled a frame.
     // Each mesh keeps its vertices here too: Apple's GL does not implement glCopyBufferSubData ("gldCopyBufferSubData:
     // NEEDS IMPLEMENTATION", the copy is dropped), so growing a range or packing the arena uploads them again.
     struct Mesh {
@@ -137,17 +140,36 @@ class GlRenderer final : public Renderer {
     std::unordered_map<uint32_t, Mesh> meshes_;
     GLuint arena_ = 0, arena_vao_ = 0, skin_vao_ = 0; // skin_vao_: the arena's vertices with the batch's indices
     uint32_t arena_capacity_ = 0, arena_top_ = 0;
+    std::multimap<uint32_t, uint32_t> free_ranges_; // capacity -> offset of ranges no mesh uses
+    void arena_free(uint32_t offset, uint32_t capacity) {
+        if (capacity) {
+            free_ranges_.emplace(capacity, offset);
+        }
+    }
     std::vector<GLsizei> multi_counts_;
     std::vector<const void*> multi_offsets_;
     std::vector<GLint> multi_bases_;
-    uint32_t arena_take(uint32_t count) {
+    // A range of at least `count` vertices; its actual size goes to *capacity (a reused range may be larger).
+    uint32_t arena_take(uint32_t count, uint32_t* capacity_out) {
+        // A free range up to twice the size asked for; a larger one is left for a larger mesh.
+        auto reuse = free_ranges_.lower_bound(count);
+        if (reuse != free_ranges_.end() && reuse->first / 2 <= count) {
+            const uint32_t at = reuse->second;
+            *capacity_out = reuse->first;
+            free_ranges_.erase(reuse);
+            return at;
+        }
+
+        *capacity_out = count;
         if (arena_top_ + count > arena_capacity_) {
             uint64_t live = 0;
             for (const auto& mesh : meshes_) {
                 live += mesh.second.capacity;
             }
 
-            const uint64_t wanted = std::max<uint64_t>((live + count) * 2, 1u << 16);
+            // At least 512 Ki vertices (38 MB): the ranges of a town and the regions around it (~18 MB live after a
+            // couple of minutes of running) then fit without packing again.
+            const uint64_t wanted = std::max<uint64_t>((live + count) * 2, 1u << 19);
             if (wanted > 0xffffffffull / sizeof(RenderVertex)) {
                 throw GuestFault("ground mesh arena too large");
             }
@@ -173,6 +195,7 @@ class GlRenderer final : public Renderer {
                 glDeleteBuffers(1, &arena_);
             }
 
+            free_ranges_.clear();
             arena_ = buffer;
             arena_capacity_ = capacity;
             arena_top_ = top;
@@ -1280,11 +1303,16 @@ public:
         std::copy(vertices.begin(), vertices.end(), mesh.vertices.begin() + first);
         glBindVertexArray(vao_);
         if (end > mesh.capacity) {
-            // A larger range (a ground group holds ~10 quads), with all the mesh's vertices uploaded there. If the
-            // arena is packed for it, the old range moves along and is dropped at the next packing.
-            const uint32_t capacity = std::max<uint32_t>(end + end / 2, std::max<uint32_t>(mesh.capacity * 2, 64));
+            // A larger range (a ground group holds ~10 quads), with all the mesh's vertices uploaded there; the old
+            // range is free for another mesh.
+            const uint32_t wanted = std::max<uint32_t>(end + end / 2, std::max<uint32_t>(mesh.capacity * 2, 64));
+            const uint32_t old_capacity = mesh.capacity;
+            quad_index_room((wanted + 3) / 4); // before the take: a first packing binds the quad indices
+            uint32_t capacity = 0;
+            const uint32_t offset = arena_take(wanted, &capacity);
+            arena_free(mesh.offset, old_capacity); // after the take: a packing has moved the old range too
             quad_index_room((capacity + 3) / 4);
-            mesh.offset = arena_take(capacity);
+            mesh.offset = offset;
             mesh.capacity = capacity;
             glBindBuffer(GL_ARRAY_BUFFER, arena_);
             glBufferSubData(GL_ARRAY_BUFFER, size_t(mesh.offset) * sizeof(RenderVertex),
@@ -1305,7 +1333,8 @@ public:
             return;
         }
 
-        meshes_.erase(found); // its range comes back when the arena is next packed
+        arena_free(found->second.offset, found->second.capacity);
+        meshes_.erase(found);
     }
 
     void draw(const DrawBatch& batch) override {

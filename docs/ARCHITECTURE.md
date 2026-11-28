@@ -51,7 +51,7 @@ guest address to its region and block.
   against and produces the same guest memory writes and integer registers. `SACRED_GRANNY_NATIVE=verify` (granny.dll)
   and `SACRED_EXE_NATIVE=verify` (Sacred.exe) run both versions and compare them; `SACRED_GRANNY_NATIVE=0` turns the
   granny.dll stand-ins off.
-- **Threaded animation update (opt-in).** `SACRED_GRANNY_THREADS=N` runs the control and model loops of granny.dll's
+- **Threaded animation update.** `SACRED_GRANNY_THREADS=N` (unset: half the cores, 2 to 4; `0`: off) runs the control and model loops of granny.dll's
   animation update (`runtime/granny/threads.cpp`) on N threads: iterations are grouped so that no two groups touch
   the same guest memory, each group keeps the list order and runs the generated code on a helper thread with its own
   guest context, stack and TEB, and anything outside the cases the argument covers runs the original loop.

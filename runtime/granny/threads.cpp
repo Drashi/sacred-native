@@ -1275,7 +1275,19 @@ void models_stand_in(X86* c) {
 
 void install_granny_threads(Control& control) {
     const char* setting = std::getenv("SACRED_GRANNY_THREADS");
-    if (!setting || !*setting || !std::strcmp(setting, "0")) {
+    char automatic[4];
+    if (!setting || !*setting) {
+        // Unset: half the host's cores, 2 to 4 (the gain levels off at 4); nothing on a host with fewer than 4.
+        const unsigned cores = std::thread::hardware_concurrency();
+        if (cores < 4) {
+            return;
+        }
+
+        std::snprintf(automatic, sizeof automatic, "%u", std::min(4u, cores / 2));
+        setting = automatic;
+    }
+
+    if (!std::strcmp(setting, "0")) {
         return;
     }
 

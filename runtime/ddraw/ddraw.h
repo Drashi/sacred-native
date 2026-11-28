@@ -144,6 +144,7 @@ private:
     // Guest pixels of pending_ replacements applied a frame (hd_present).
     static constexpr uint64_t replacement_budget_pixels = 512 * 1024;
     std::map<uint32_t, uint64_t> pending_; // texture surface -> replacement hash the decoder is working on
+    uint64_t content_serial_ = 0;          // writes to surfaces so far (Surface::content_serial)
     std::set<uint64_t> rejected_;          // replacements of the wrong size, logged once
     std::set<uint64_t> scale_capped_;      // surface sizes whose render scale the GPU limit lowered, logged once
     uint64_t hd_presents_ = 0;
@@ -163,9 +164,10 @@ private:
         uint32_t legacy = 0;
         uint32_t dc = 0;
         bool locked = false, gpu = false, gpu_dirty = false;
-        uint32_t scale = 1;        // GPU storage scale chosen at creation (render scale; 1 for everything else)
-        uint32_t replaced = 0;     // scale of the pack replacement now on the GPU, 0 for the guest's own pixels
-        uint64_t content_hash = 0; // hash of the last full unlock while unchanged since (texture pack), else 0
+        uint32_t scale = 1;          // GPU storage scale chosen at creation (render scale; 1 for everything else)
+        uint32_t replaced = 0;       // scale of the pack replacement now on the GPU, 0 for the guest's own pixels
+        uint64_t content_hash = 0;   // hash of the last full unlock while unchanged since (texture pack), else 0
+        uint64_t content_serial = 0; // content_serial_ at the last write: which content an identify() answer was for
         const BackdropTile* backdrop_tile = nullptr; // background tile of a wide screen image, while unchanged
         PixelRect lock_rect{};
         uint32_t lock_flags = 0;
@@ -204,8 +206,10 @@ private:
     void ensure_gpu(uint32_t pointer);
     void sync_surface(uint32_t pointer);
     void upload_surface(uint32_t pointer, PixelRect rectangle);
-    // Full unlock of a texture: dump it and/or put the pack's replacement on the GPU. True when replaced.
-    bool replace_texture(uint32_t pointer);
+    // Full unlock of a texture: dump it and/or put the pack's replacement on the GPU. True when replaced. Content
+    // the pack has not identified yet (texture_quick_key unknown) sets *identify: the caller uploads the guest's
+    // pixels and then hands the content to TexturePack::identify, whose answer hd_present() takes up.
+    bool replace_texture(uint32_t pointer, bool* identify);
     bool apply_replacement(uint32_t pointer, uint64_t hash, std::shared_ptr<const TextureReplacement> replacement);
     // Back to the guest's own pixels on the GPU after a replacement (refill, GPU write).
     void revert_texture(uint32_t pointer);

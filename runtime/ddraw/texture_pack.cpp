@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstring>
+#include <utility>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -43,6 +45,41 @@ uint64_t texture_hash(const PixelImage& image) {
     }
 
     return hash;
+}
+
+TextureKey texture_quick_key(const PixelImage& image) {
+    // Every 8-byte word of every row (the bytes texture_hash reads, pitch padding skipped) mixed with its place on
+    // its own and summed into two lanes: no step waits for the one before, so this runs at memory speed, ~20x
+    // faster than the byte-serial FNV-1a. A tail shorter than a word goes in zero-padded; size and format last.
+    uint64_t a = 0, b = 0, place = 0;
+    auto lane = [](uint64_t x, uint64_t k) {
+        x *= k;
+        return x ^ (x >> 31);
+    };
+    const size_t row = size_t(image.width) * (describe(image.format).bits / 8);
+    for (uint32_t y = 0; y < image.height; ++y) {
+        const uint8_t* bytes = image.pixels.data() + size_t(y) * image.pitch;
+        size_t i = 0;
+        for (; i + 8 <= row; i += 8, ++place) {
+            uint64_t v;
+            std::memcpy(&v, bytes + i, 8);
+            const uint64_t x = v + place * 0x9e3779b97f4a7c15ull;
+            a += lane(x ^ 0x632be59bd9b4e019ull, 0xff51afd7ed558ccdull);
+            b += lane(x + 0x5851f42d4c957f2dull, 0xc4ceb9fe1a85ec53ull);
+        }
+
+        if (i < row) {
+            uint64_t v = 0;
+            std::memcpy(&v, bytes + i, row - i);
+            const uint64_t x = v + place++ * 0x9e3779b97f4a7c15ull;
+            a += lane(x ^ 0x632be59bd9b4e019ull, 0xff51afd7ed558ccdull);
+            b += lane(x + 0x5851f42d4c957f2dull, 0xc4ceb9fe1a85ec53ull);
+        }
+    }
+
+    a = lane(a ^ (uint64_t(image.format) << 32 | image.width), 0x87c37b91114253d5ull);
+    b = lane(b ^ (uint64_t(image.height) << 32 | uint64_t(image.format)), 0x4cf5ad432745937full);
+    return {a, b};
 }
 
 const char* texture_format_name(PixelFormat format) {
@@ -171,6 +208,7 @@ bool texture_png_write(const std::string& path, uint32_t width, uint32_t height,
 }
 
 namespace {
+std::shared_ptr<std::vector<uint8_t>> source_of(const PixelImage* guest);
 // "<size> <mtime>" of every pak, the key of the cached content list.
 std::string pak_signature(const std::vector<std::string>& paks) {
     std::string key = "sacred-native texture index 1\n";
@@ -317,6 +355,14 @@ void TexturePack::work() {
         const Job job = std::move(queue_.front());
         queue_.pop_front();
         lock.unlock();
+        if (job.identify) {
+            const uint64_t hash = texture_hash(*job.guest);
+            lock.lock();
+            known_[job.key] = hash;
+            identified_.push_back({job.pointer, job.serial, hash});
+            continue;
+        }
+
         decode(job);
         lock.lock();
         queued_.erase(job.hash);
@@ -342,7 +388,12 @@ TexturePack::~TexturePack() {
 std::shared_ptr<const TextureReplacement> TexturePack::decode(const Job& job) {
     auto path = paths_.find(job.hash);
     const bool from_file = path != paths_.end();
-    if (!from_file && !job.rgba) {
+    std::shared_ptr<std::vector<uint8_t>> rgba = job.rgba;
+    if (!from_file && !rgba && job.guest) {
+        rgba = source_of(job.guest.get());
+    }
+
+    if (!from_file && !rgba) {
         return nullptr;
     }
 
@@ -355,7 +406,7 @@ std::shared_ptr<const TextureReplacement> TexturePack::decode(const Job& job) {
         } else {
             image->width = job.width * upscale_;
             image->height = job.height * upscale_;
-            image->rgba = texture_upscale(*job.rgba, job.width, job.height, upscale_);
+            image->rgba = texture_upscale(*rgba, job.width, job.height, upscale_);
             valid = true;
         }
     } catch (const std::exception&) {
@@ -449,7 +500,12 @@ void TexturePack::request(uint64_t hash, const PixelImage* guest) {
         }
     }
 
-    Job job{hash, file ? nullptr : source_of(guest), guest ? guest->width : 0, guest ? guest->height : 0};
+    // The guest's pixels are copied here and unpacked on the worker: the guest thread only pays the copy.
+    Job job{hash, nullptr, guest ? guest->width : 0, guest ? guest->height : 0};
+    if (!file) {
+        job.guest = std::make_shared<const PixelImage>(*guest);
+    }
+
     {
         std::lock_guard<std::mutex> lock(mutex_);
         queue_.push_back(std::move(job));
@@ -482,6 +538,44 @@ std::shared_ptr<const TextureReplacement> TexturePack::find(uint64_t hash, const
 TexturePack::Stats TexturePack::stats() {
     std::lock_guard<std::mutex> lock(mutex_);
     return stats_;
+}
+
+uint64_t TexturePack::known_hash(const TextureKey& key) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = known_.find(key);
+    return found == known_.end() ? 0 : found->second;
+}
+
+void TexturePack::identify(uint32_t pointer, uint64_t serial, const TextureKey& key, const PixelImage& image) {
+    if (!background_) {
+        const uint64_t hash = texture_hash(image);
+        std::lock_guard<std::mutex> lock(mutex_);
+        known_[key] = hash;
+        identified_.push_back({pointer, serial, hash});
+        return;
+    }
+
+    if (workers_.empty()) {
+        return; // nothing in the pack and no upscaling: no content can be replaced
+    }
+
+    Job job{0, nullptr, image.width, image.height};
+    job.guest = std::make_shared<const PixelImage>(image);
+    job.identify = true;
+    job.pointer = pointer;
+    job.serial = serial;
+    job.key = key;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_front(std::move(job)); // ahead of the decodes: a hash takes far less than an upscale
+    }
+
+    wake_.notify_one();
+}
+
+std::vector<TexturePack::Identified> TexturePack::identified() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(identified_, {});
 }
 
 TextureDump::TextureDump(std::string directory) : directory_(std::move(directory)) {

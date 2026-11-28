@@ -302,6 +302,7 @@ void DirectDraw::upload_surface(uint32_t pointer, PixelRect rect) {
     }
 
     value.content_hash = 0; // any later write makes the content anonymous again
+    value.content_serial = ++content_serial_;
     value.backdrop_tile = nullptr;
     if (!value.gpu) {
         ensure_gpu(pointer);
@@ -317,19 +318,42 @@ void DirectDraw::upload_surface(uint32_t pointer, PixelRect rect) {
         ++hd_stats_.scaled_uploads;
     }
 
-    host_->render_posted(value.window, [pointer, rect, rgba = unpack(value.image, rect)](Renderer& renderer) {
-        renderer.upload(pointer, rgba, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    // The rows of the rectangle are copied here and converted to RGBA on the window thread: while an area loads,
+    // the game uploads dozens of textures in one frame, and the conversion was a third of that frame.
+    const uint32_t bytes = describe(value.image.format).bits / 8, width = uint32_t(rect.right - rect.left),
+                   height = uint32_t(rect.bottom - rect.top);
+    PixelImage part{width, height, width * bytes, value.image.format,
+                    std::vector<uint8_t>(size_t(width) * bytes * height)};
+    for (uint32_t y = 0; y < height; ++y) {
+        std::memcpy(part.pixels.data() + size_t(y) * part.pitch,
+                    value.image.pixels.data() + size_t(rect.top + int32_t(y)) * value.image.pitch +
+                        size_t(rect.left) * bytes,
+                    part.pitch);
+    }
+
+    host_->render_posted(value.window, [pointer, rect, part = std::move(part)](Renderer& renderer) {
+        renderer.upload(pointer, unpack(part), rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
     });
 }
 
 // Full unlock of a texture: dump it, and put the pack's replacement on the GPU if it is decoded already. A
 // replacement still being decoded leaves the guest's pixels up for now; hd_present() applies it as soon as the
 // background decoder has it, if the surface still holds that content. True when replaced here.
-bool DirectDraw::replace_texture(uint32_t pointer) {
+bool DirectDraw::replace_texture(uint32_t pointer, bool* identify) {
     auto& value = surface(pointer);
-    const uint64_t hash = texture_hash(value.image);
+    uint64_t hash = 0;
     if (dump_) {
+        hash = texture_hash(value.image);
         dump_->write(value.image, hash);
+    } else if (pack_) {
+        // texture_hash is byte-serial FNV-1a (~1 ms a MB): a texture seen before is looked up by its quick key, a new
+        // one is hashed on a pack worker. A new texture has no decoded replacement yet anyway, so its guest pixels
+        // would have gone up first all the same.
+        hash = pack_->known_hash(texture_quick_key(value.image));
+        if (!hash) {
+            *identify = true;
+            return false;
+        }
     }
 
     if (!pack_ || !pack_->contains(hash)) {
@@ -483,6 +507,22 @@ void DirectDraw::hd_present() {
     // most ~512 K guest pixels a frame (2 M at TEXTURE_UPSCALE 2, ~3 ms of uploads on the window thread): entering a
     // new area finishes dozens of them at once (77 textures, 20 M pixels, 29 ms in one frame), and the guest's own
     // pixels can stay up a few frames longer.
+    // Contents a pack worker has identified since the last frame (replace_texture): those of surfaces that still
+    // hold them and that the pack can replace join pending_.
+    if (pack_) {
+        for (const auto& done : pack_->identified()) {
+            auto found = surfaces_.find(done.pointer);
+            if (found == surfaces_.end() || found->second.content_serial != done.serial || found->second.replaced ||
+                !pack_->contains(done.hash)) {
+                continue;
+            }
+
+            found->second.content_hash = done.hash;
+            pack_->request(done.hash, &found->second.image);
+            pending_[done.pointer] = done.hash;
+        }
+    }
+
     uint64_t budget = replacement_budget_pixels;
     for (auto it = pending_.begin(); it != pending_.end();) {
         auto found = surfaces_.find(it->first);
@@ -953,6 +993,7 @@ bool DirectDraw::gpu_blit(uint32_t pointer, PixelRect target, uint32_t source_po
     ensure_gpu(pointer);
     revert_texture(pointer); // the GPU now writes into it: the guest-size storage holds the truth again
     value.content_hash = 0;
+    value.content_serial = ++content_serial_;
     value.backdrop_tile = nullptr;
     const bool primary = value.caps & 0x200;
     if (primary) {
@@ -1250,12 +1291,17 @@ Result DirectDraw::surface_method(unsigned slot, const std::vector<uint64_t>& a)
                 role = backdrops_->tile(texture_hash(value.image));
             }
 
-            if ((pack_ || dump_) && replace_texture(pointer)) {
+            bool identify = false;
+            if ((pack_ || dump_) && replace_texture(pointer, &identify)) {
                 value.backdrop_tile = role;
                 return Result{0, {}};
             }
 
             upload_surface(pointer, area);
+            if (identify) {
+                pack_->identify(pointer, value.content_serial, texture_quick_key(value.image), value.image);
+            }
+
             auto waiting = pending_.find(pointer);
             if (waiting != pending_.end()) {
                 value.content_hash = waiting->second;

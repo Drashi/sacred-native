@@ -389,6 +389,7 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
             ensure_gpu(uint32_t(a[1]));
             revert_texture(uint32_t(a[1]));
             target.content_hash = 0;
+            target.content_serial = ++content_serial_;
             target.backdrop_tile = nullptr;
             ++target.references;
             release_surface(device.target);

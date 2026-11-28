@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace sacred {
@@ -18,6 +19,13 @@ namespace sacred {
 // A texture is identified by its content: FNV-1a 64 over the guest-format pixel rows (width * bytes per pixel of every
 // row, pitch padding skipped), taken when the guest unlocks the whole texture surface.
 uint64_t texture_hash(const PixelImage& image);
+// A quick 128-bit key of the same bytes and the image's size and format (word-wise, ~10x faster than texture_hash):
+// the guest thread looks texture_hash up by it instead of computing it again for content it has seen before.
+struct TextureKey {
+    uint64_t a = 0, b = 0;
+    bool operator<(const TextureKey& other) const { return a != other.a ? a < other.a : b < other.b; }
+};
+TextureKey texture_quick_key(const PixelImage& image);
 // "A4R4G4B4" and friends: the D3D names of the guest pixel formats.
 const char* texture_format_name(PixelFormat format);
 // "<w>x<h>_<FORMAT>_<hash16>.png", the dump's file name for one content.
@@ -74,12 +82,31 @@ public:
         uint64_t upscaled = 0, upscale_us = 0, max_upscale_us = 0;
     };
     Stats stats();
+    // texture_hash of content seen before (identify() or a hash computed here), 0 when unknown.
+    uint64_t known_hash(const TextureKey& key);
+    // Computes texture_hash of a copy of `image` on a worker, ahead of the decodes; the result comes back from
+    // identified() with `pointer` and `serial` (which content of which surface it was). A synchronous pack computes
+    // it at once.
+    void identify(uint32_t pointer, uint64_t serial, const TextureKey& key, const PixelImage& image);
+    struct Identified {
+        uint32_t pointer;
+        uint64_t serial, hash;
+    };
+    std::vector<Identified> identified();
 
 private:
     struct Job {
-        uint64_t hash;
+        Job() = default;
+        Job(uint64_t hash, std::shared_ptr<std::vector<uint8_t>> rgba, uint32_t width, uint32_t height)
+            : hash(hash), rgba(std::move(rgba)), width(width), height(height) {}
+        uint64_t hash = 0;
         std::shared_ptr<std::vector<uint8_t>> rgba;
         uint32_t width = 0, height = 0;
+        std::shared_ptr<const PixelImage> guest; // unpacked into rgba on the worker
+        bool identify = false;                   // a texture_hash job (pointer, serial, key)
+        uint32_t pointer = 0;
+        uint64_t serial = 0;
+        TextureKey key;
     };
     bool upscalable(uint64_t hash) const {
         return upscale_ && indexed_.load(std::memory_order_acquire) && allowed_.count(hash) && !paths_.count(hash);
@@ -104,6 +131,8 @@ private:
     std::map<uint64_t, Cached> cache_;
     size_t cached_bytes_ = 0;
     std::set<uint64_t> queued_, failed_;
+    std::map<TextureKey, uint64_t> known_;
+    std::vector<Identified> identified_;
     std::deque<Job> queue_;
     Stats stats_;
     bool stop_ = false;

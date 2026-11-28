@@ -71,7 +71,9 @@ NATIVE_JUMPS: Final = {
 # lowering is tied to those bytes: with any others the call stays a call.
 X87_FTOL: Final = {0x0084a1f4: (39, 0x09a81b5a, 0x19, 0x26, 15)}
 STAND_INS: Final = frozenset(int(a, 16) for a in re.findall(
-    r"^STAND_IN\(\d+, ([0-9a-f]{8})\)", (ROOT / "runtime/granny/native.c").read_text(), re.M))
+    r"^STAND_IN\(\d+, ([0-9a-f]{8})\)", (ROOT / "runtime/granny/native.c").read_text(), re.M)) | {
+    # the control and model loops of the animation update, run on several threads by runtime/granny/threads.cpp
+    0x10007420, 0x10007500}
 # SACRED_DIRECT_CALLS=0 generates the flat form (every CALL and RET through the driver) for comparison.
 DIRECT_CALLS: Final = os.environ.get("SACRED_DIRECT_CALLS", "1") != "0"
 

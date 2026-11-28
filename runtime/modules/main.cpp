@@ -1,5 +1,6 @@
 #include "generated.h"
 #include "../granny/install.h"
+#include "../granny/threads.h"
 #include "profiler.h"
 #include "resolution.h"
 #include "auto_pickup.h"
@@ -259,6 +260,7 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
         sacred::register_generated(control, game);
         sacred::use_resolution_table(*game.resolution);
         sacred::install_granny_natives(control);
+        sacred::install_granny_threads(control);
         sacred::StartupEnvironment environment;
         environment.assets = assets;
         environment.profile = profile;

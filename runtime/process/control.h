@@ -76,7 +76,8 @@ class Control {
         std::map<uint32_t, Host> hosts;
         std::map<uint32_t, std::string> unimplemented;
         std::vector<uint32_t> candidates;
-        uint64_t generation = 0;
+        // Driver ids; atomic because helper threads (runtime/granny/threads.cpp) start drivers of their own.
+        std::atomic<uint64_t> generation{0};
         uint32_t unhandled_filter = 0;
         Scheduler scheduler;
         std::function<uint64_t()> clock;
@@ -120,8 +121,21 @@ public:
     uint32_t arg(uint32_t index) const;
     void guest_setjmp();
     void guest_longjmp();
-    void probe_stack(uint32_t address, size_t length) { thread_.probe_stack(address, length); }
-    bool grow_stack_to(uint32_t address) { return thread_.grow_to(address); }
+    void probe_stack(uint32_t address, size_t length) {
+        if (!helper) {
+            thread_.probe_stack(address, length);
+        }
+    }
+
+    // A helper's stack is committed in full before it runs: growing it would change the shared page table while
+    // other threads run guest code.
+    bool grow_stack_to(uint32_t address) { return !helper && thread_.grow_to(address); }
+    // A helper thread of runtime/granny/threads.cpp: runs guest functions while the baton holder waits for it. It
+    // never yields the baton, may only call the host functions that touch nothing shared (worker_host_allowed) and
+    // never grows its stack.
+    bool helper = false;
+    // While set, recomp_yield keeps the baton (the baton holder runs guest code alongside helpers).
+    bool no_yield = false;
     uint32_t& unhandled_filter;
     Scheduler& scheduler() { return shared_->scheduler; }
     void set_clock(std::function<uint64_t()> clock) { shared_->clock = std::move(clock); }
@@ -205,7 +219,7 @@ private:
     size_t host_depth_ = 0;
     void call_host(const Host& host);
     std::map<uint32_t, Jump> jumps_;
-    uint64_t& generation_;
+    std::atomic<uint64_t>& generation_;
     uint64_t transfer_owner_ = 0;
     bool root_ = false;
 };

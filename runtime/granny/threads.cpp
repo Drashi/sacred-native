@@ -1277,13 +1277,13 @@ void install_granny_threads(Control& control) {
     const char* setting = std::getenv("SACRED_GRANNY_THREADS");
     char automatic[4];
     if (!setting || !*setting) {
-        // Unset: half the host's cores, 2 to 4 (the gain levels off at 4); nothing on a host with fewer than 4.
+        // Unset: half the host's cores, 2 to 6 (8 gains no more than 6); nothing on a host with fewer than 4.
         const unsigned cores = std::thread::hardware_concurrency();
         if (cores < 4) {
             return;
         }
 
-        std::snprintf(automatic, sizeof automatic, "%u", std::min(4u, cores / 2));
+        std::snprintf(automatic, sizeof automatic, "%u", std::min(6u, cores / 2));
         setting = automatic;
     }
 
@@ -1303,6 +1303,18 @@ void install_granny_threads(Control& control) {
     if (g_mode == Mode::verify && rest && *rest == ':') {
         const unsigned every = unsigned(std::strtoul(rest + 1, nullptr, 10));
         g_verify_every = every && !(every & (every - 1)) ? every : 64;
+    }
+
+    // Never more threads than the host has cores.
+    const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+    if (g_threads > cores) {
+        g_threads = cores;
+    }
+
+    if (g_threads == 1 && setting != std::string("1")) {
+        std::fprintf(stderr, "GRANNY_THREADS off: one core\n");
+        g_mode = Mode::off;
+        return;
     }
 
     if (g_threads < 1 || g_threads > 8 || (g_threads == 1 && g_mode == Mode::verify)) {

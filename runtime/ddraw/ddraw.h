@@ -141,6 +141,8 @@ private:
     std::array<float, 4> backdrop_shade_shown_{0, 0, 0, 1}; // the shade of the last present, for its repeat present
     std::unique_ptr<TextureDump> dump_;
     HdStats hd_stats_, hd_reported_;
+    // Guest pixels of pending_ replacements applied a frame (hd_present).
+    static constexpr uint64_t replacement_budget_pixels = 512 * 1024;
     std::map<uint32_t, uint64_t> pending_; // texture surface -> replacement hash the decoder is working on
     std::set<uint64_t> rejected_;          // replacements of the wrong size, logged once
     std::set<uint64_t> scale_capped_;      // surface sizes whose render scale the GPU limit lowered, logged once

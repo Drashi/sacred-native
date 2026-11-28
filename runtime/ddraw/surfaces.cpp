@@ -479,12 +479,21 @@ void DirectDraw::hd_present() {
         stat_draws_ = stat_texture_runs_ = stat_state_runs_ = 0;
     }
 
-    // Replacements the background decoder has finished since the last frame, for surfaces that still hold them.
+    // Replacements the background decoder has finished since the last frame, for surfaces that still hold them. At
+    // most ~512 K guest pixels a frame (2 M at TEXTURE_UPSCALE 2, ~3 ms of uploads on the window thread): entering a
+    // new area finishes dozens of them at once (77 textures, 20 M pixels, 29 ms in one frame), and the guest's own
+    // pixels can stay up a few frames longer.
+    uint64_t budget = replacement_budget_pixels;
     for (auto it = pending_.begin(); it != pending_.end();) {
         auto found = surfaces_.find(it->first);
         if (found == surfaces_.end() || found->second.content_hash != it->second || found->second.replaced) {
             it = pending_.erase(it);
             continue;
+        }
+
+        const uint64_t pixels = uint64_t(found->second.image.width) * found->second.image.height;
+        if (budget != replacement_budget_pixels && pixels > budget) {
+            break; // the rest next frame; the first one always goes, however large
         }
 
         auto replacement = pack_->ready(it->second);
@@ -497,6 +506,7 @@ void DirectDraw::hd_present() {
             ++hd_stats_.deferred;
         }
 
+        budget -= std::min(budget, pixels);
         it = pending_.erase(it);
     }
 

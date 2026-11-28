@@ -186,7 +186,7 @@ target_compile_definitions(sacred_control PUBLIC SACRED_DRIVER_CHECKPOINTS=1 REC
 target_link_libraries(sacred_control PUBLIC sacred_process sacred_cpu Threads::Threads)
 target_compile_options(sacred_control PRIVATE -Wall -Wextra -Werror ${SACRED_RUNTIME_OPT} -g1)
 # Native stand-ins for the hottest granny.dll functions, under the floating-point contract of the generated code.
-add_library(sacred_granny STATIC runtime/granny/native.c runtime/granny/install.cpp)
+add_library(sacred_granny STATIC runtime/granny/native.c runtime/granny/install.cpp runtime/granny/threads.cpp)
 target_link_libraries(sacred_granny PUBLIC sacred_control)
 target_compile_options(sacred_granny PRIVATE -Wall -Wextra -Werror ${SACRED_RUNTIME_OPT} -g1
     -fno-fast-math -ffp-contract=off)

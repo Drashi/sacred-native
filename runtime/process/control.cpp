@@ -376,7 +376,17 @@ uint32_t Control::arg(uint32_t index) const {
     throw GuestFault(out.str());
 }
 
+// The host functions a helper thread may call: they read their arguments and write only the helper's own context.
+static bool worker_host_allowed(const std::string& name) {
+    return name == "msvcrt.dll!_CIfmod" || name == "msvcrt.dll!_CIacos" || name == "msvcrt.dll!_CIpow" ||
+           name == "msvcrt.dll!_ftol";
+}
+
 void Control::call_host(const Host& host) {
+    if (RECOMP_UNLIKELY(helper) && !worker_host_allowed(host.name)) {
+        throw GuestFault("host call on a helper thread: " + host.name);
+    }
+
 #ifdef SACRED_QA
     if (isolated) {
         throw GuestFault("host call in isolated invoke: " + host.name);
@@ -857,6 +867,10 @@ int sacred_transfer_pending() {
 void recomp_yield(X86* c) {
     auto& control = sacred::Control::of(c);
     c->budget = 0;
+    if (control.helper || control.no_yield) {
+        return;
+    }
+
 #ifdef SACRED_QA
     if (control.isolated) {
         return;

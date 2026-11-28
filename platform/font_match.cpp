@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <thread>
 
 namespace sacred {
 namespace {
@@ -81,6 +82,21 @@ const std::vector<Entry>& system_fonts(FT_Library library) {
     return fonts;
 }
 
+}
+
+void scan_system_fonts_soon() {
+    std::thread([] {
+        FT_Library library = nullptr;
+        if (FT_Init_FreeType(&library)) {
+            return;
+        }
+
+        system_fonts(library);
+        FT_Done_FreeType(library);
+    }).detach();
+}
+
+namespace {
 // Windows family names the game may ask for and the faces that stand in for them on other systems, best first.
 const std::vector<std::string>& substitutes(const std::string& family) {
     static const std::vector<std::string> serif = {"times new roman", "liberation serif", "tinos",

@@ -27,6 +27,7 @@
 #include "../win32/registry.h"
 #include "../win32/winsock.h"
 #include "../../platform/window_host.h"
+#include "../../platform/font_match.h"
 #include "../../platform/host_thread.h"
 #include "../../platform/renderer.h"
 #include <atomic>
@@ -924,6 +925,7 @@ int main(int argc, char** argv) {
     }
 
     sacred::start_profiler();
+    sacred::scan_system_fonts_soon();
     sacred::WindowHost host;
     int result = 1;
     sacred::HostThread guest([&] {

@@ -305,6 +305,8 @@
     {"address": "0x00722a65", "length": 5, "operand": 1, "type": "i32", "value": "W/2", "note": "FUN_00722500: HUD layout"},
     {"address": "0x00722dae", "length": 5, "operand": 0, "type": "i32", "value": "H", "note": "FUN_00722d80: HUD layout"},
     {"address": "0x00722db3", "length": 5, "operand": 0, "type": "i32", "value": "W", "note": "FUN_00722d80: HUD layout"},
+    {"address": "0x007232ed", "length": 5, "operand": 1, "type": "i32", "value": "(H-768)/2+0xaa", "note": "FUN_00723020 (draw of the screen message window: the message list in the top left, and the orange line centred on the screen, e.g. a quest item picked up or a region announced): y of the centred line (window y + 170), moved (H-768)/2 down so it keeps its place above the hero in the middle of the screen"},
+    {"address": "0x00723324", "length": 7, "operand": 1, "type": "i16", "value": "W", "note": "FUN_00723020 (draw of the screen message window: the message list in the top left, and the orange line centred on the screen, e.g. a quest item picked up or a region announced): width of the rectangle the centred line is centred in (1024 at 1024x768, from the window's left edge at 0): the screen width, so the line is centred on the screen"},
     {"address": "0x00759b4d", "length": 5, "operand": 0, "type": "i32", "value": "H-0x5c", "note": "FUN_00759af0: HUD layout"},
     {"address": "0x00759c08", "length": 5, "operand": 0, "type": "i32", "value": "((W-1024)+0x25c)", "note": "FUN_00759af0: HUD layout"},
     {"address": "0x00759d1f", "length": 2, "operand": 0, "type": "i32", "value": "(H-768)/2+0x78", "note": "FUN_00759af0 (HUD layout): y of the minimap window (its frame, 162, 120, 700x525 at 1024x768, FUN_006c6aa0), centred in the frame like the map it holds (FUN_006c6c50)"},

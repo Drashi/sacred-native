@@ -45,6 +45,8 @@ int main() {
         check(pickup.recommended.empty() && pickup.index_of("0") == 0, "AUTO_PICKUP is off unless chosen");
         const Option& portal = *find_option("TOWN_PORTAL");
         check(portal.recommended.empty() && portal.index_of("0") == 0, "TOWN_PORTAL is off unless chosen");
+        const Option& kills = *find_option("PERSIST_REGION_KILLS");
+        check(kills.recommended.empty() && kills.index_of("0") == 0, "PERSIST_REGION_KILLS is off unless chosen");
         const Option& gamepad = *find_option("GAMEPAD");
         check(gamepad.recommended.empty() && gamepad.index_of("0") == 0, "GAMEPAD is off unless chosen");
         for (const auto& option : options()) {
@@ -93,6 +95,12 @@ int main() {
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, town portal",
               "summary with the town portal");
         file.set("TOWN_PORTAL", "0");
+        file.set("PERSIST_REGION_KILLS", "1");
+        check(summary(file, read_screen_size(file, false), true) ==
+                  "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, kept region "
+                  "counters",
+              "summary with kept region counters");
+        file.set("PERSIST_REGION_KILLS", "0");
         file.set("GAMEPAD", "1");
         check(summary(file, read_screen_size(file, false), true) ==
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, controller",

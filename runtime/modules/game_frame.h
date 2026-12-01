@@ -1,6 +1,9 @@
 #pragma once
 #include "../process/control.h"
+#include <cctype>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 
 namespace sacred {
 // Sacred.exe 2.28: the return address after cEngine_renderThread_run's (0x60e350) CALL dxDriver7_flip (0x645e40).
@@ -19,5 +22,24 @@ inline bool main_loop_present(Control& control) {
     }
 
     return false;
+}
+
+// The save slot of a file the game opens: SAVE/GAMExx.PAK -> GAMExx (upper case), anything else -> empty. The
+// modules that keep something with a save game (town_portal.h, region_kills.h) put it beside the save as
+// SAVE/GAMExx.<their extension>.
+inline std::string save_slot(const std::string& path) {
+    const std::filesystem::path file(path);
+    std::string name = file.filename().string(), parent = file.parent_path().filename().string();
+    for (std::string* text : {&name, &parent}) {
+        for (char& c : *text) {
+            c = char(std::toupper(static_cast<unsigned char>(c)));
+        }
+    }
+
+    if (parent != "SAVE" || name.size() != 10 || name.compare(0, 4, "GAME") || name.compare(6, 4, ".PAK")) {
+        return {};
+    }
+
+    return name.substr(0, 6);
 }
 }

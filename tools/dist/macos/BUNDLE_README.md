@@ -46,6 +46,14 @@ locations (`~/Games`, `~/Applications`, `/Applications`, CrossOver bottles' `dri
   standing or walking, without a click. What it takes follows the game's own pick-up setting in the in-game
   Options (gold, gold and uniques, or everything). Items you drop stay where they are; an item that does not fit
   is tried again once the hero has walked away from it. Single player only, and not on horseback.
+* `TOWN_PORTAL : 1` / `SACRED_TOWN_PORTAL=1` (off by default): a town portal. **F7** remembers where the hero stands
+  and sends it to the nearest teleporter it has already opened, in the swirl of the Battlemage's Teleport. While a
+  portal is stored the teleporters' list has one more entry, "Your portal", which brings the hero back to that spot
+  and uses the portal up. F7 again moves the portal, **Shift+F7** removes it. `TOWN_PORTAL_KEY : F5` (F1..F12;
+  `SACRED_TOWN_PORTAL_KEY` wins) picks another key; the game never sees that key (F8 and F9 are its quick load and
+  quick save). On a Mac the function keys need fn unless "Use F1, F2, etc. keys as standard function keys" is on, and
+  macOS keeps some of them for itself (F10 and F11 for Mission Control by default). The portal is kept with the save
+  game, in `SAVE/GAMExx.portal` beside it. Single player only.
 * `GAMEPAD : 1` / `SACRED_GAMEPAD=1` (off by default): play with a game controller (Xbox, PlayStation, Switch and
   others SDL knows). Mouse and keyboard keep working beside it. Buttons are named as on an Xbox pad; "LT +" means
   with the left trigger held.

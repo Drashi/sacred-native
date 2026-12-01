@@ -1721,6 +1721,10 @@ Result Startup::call(StartupApi api, const std::vector<uint64_t>& args) {
             environment_.qa_marker("QA_FILE_OPEN " + path.filename().string());
         }
 
+        if (environment_.file_opened) {
+            environment_.file_opened(path.string(), (a[1] & 0x40000000u) != 0);
+        }
+
         value = next_handle_++;
         handles_.emplace(value, Handle{fd, 1, {}});
         break;

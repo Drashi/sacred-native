@@ -43,6 +43,8 @@ int main() {
         check(upscale.index_of("1") == 0 && upscale.index_of("0") == 0, "TEXTURE_UPSCALE 0 and 1 are off");
         const Option& pickup = *find_option("AUTO_PICKUP");
         check(pickup.recommended.empty() && pickup.index_of("0") == 0, "AUTO_PICKUP is off unless chosen");
+        const Option& portal = *find_option("TOWN_PORTAL");
+        check(portal.recommended.empty() && portal.index_of("0") == 0, "TOWN_PORTAL is off unless chosen");
         const Option& gamepad = *find_option("GAMEPAD");
         check(gamepad.recommended.empty() && gamepad.index_of("0") == 0, "GAMEPAD is off unless chosen");
         for (const auto& option : options()) {
@@ -86,6 +88,11 @@ int main() {
         check(summary(file, read_screen_size(file, false), true) ==
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up",
               "summary with auto pick-up");
+        file.set("TOWN_PORTAL", "1");
+        check(summary(file, read_screen_size(file, false), true) ==
+                  "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, town portal",
+              "summary with the town portal");
+        file.set("TOWN_PORTAL", "0");
         file.set("GAMEPAD", "1");
         check(summary(file, read_screen_size(file, false), true) ==
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, controller",

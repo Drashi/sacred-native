@@ -1329,6 +1329,7 @@ int main(int, char** argv) {
             }
             heading(Section::gameplay);
             option_row("AUTO_PICKUP");
+            option_row("TOWN_PORTAL");
             option_row("GAMEPAD");
             content_height = y + scroll - list.y;
             SDL_RenderSetClipRect(renderer, nullptr);

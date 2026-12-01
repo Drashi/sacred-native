@@ -29,6 +29,8 @@ struct StartupEnvironment {
     // QA (SACRED_QA_FRAME_DT_US): a virtual counter in nanoseconds replacing the host clock, and a Sleep observer.
     std::function<uint64_t()> counter_ns;
     std::function<void(uint32_t)> on_sleep;
+    // Every file CreateFileA opened: its host path and whether it was opened for writing (the town portal's save).
+    std::function<void(const std::string&, bool)> file_opened;
 };
 // Process-owned startup objects. Execution remains serialized by Control.
 class Startup {

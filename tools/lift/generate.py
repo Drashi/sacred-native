@@ -73,6 +73,39 @@ NATIVE_JUMPS: Final = {
     0x00635f21: (0x00635f47, RECORD_LRU.format(head="rd32(c->r[3])", stamp="0x54u")),
     0x00636109: (0x00636131, RECORD_LRU.format(head="rd32(c->r[5])", stamp="0x24u")),
 }
+# Guest words the runtime's town portal (runtime/modules/town_portal.h, TOWN_PORTAL) shares with the portal list of
+# the town teleporters (cUI_BusyDlg modes 5 and 6): the extra row's switch (nonzero: shown), the guest address of its
+# text, the row the player picked there (index + 1, the runtime clears it) and the feature's own switch (nonzero in a
+# single player game with TOWN_PORTAL on). They lie in the cell area of resolution_sites.json above its last cell; the
+# generator checks that.
+TOWN_PORTAL_ROW: Final = 0x01831FC0
+TOWN_PORTAL_TEXT: Final = 0x01831FC4
+TOWN_PORTAL_PICK: Final = 0x01831FC8
+TOWN_PORTAL_ON: Final = 0x01831FCC
+_PORTAL_ROW = (f"if (rd32({TOWN_PORTAL_ROW:#x}u)) {{{{ wr32(c->r[6] + 0x170u, rd32(c->r[6] + 0x170u) | 0x08002000u); "
+               "c->r[{r}] += 1u; }}")
+_PORTAL_TEXT = f"if (rd32({TOWN_PORTAL_ROW:#x}u) && c->r[5] == 13u) c->r[0] = rd32({TOWN_PORTAL_TEXT:#x}u);"
+# Statements placed in front of an instruction of Sacred.exe (they may read and write guest registers and memory and
+# take no `c`, like NATIVE_JUMPS). The town portal's row is row 13 of the list, the one a network game shows for the
+# Isle (bits 13 and 27 of the dialog's unlocked mask +0x170, both kept out of a single player game by 0x0072176e):
+# with the switch on, the three loops over the rows (13, 14 in a network game) run one row further, the row counts
+# as unlocked and its text is the runtime's.
+NATIVE_STEPS: Final = {
+    0x00721982: _PORTAL_ROW.format(r=0),  # the click hit-test (FUN_00721380), after its row count
+    0x00722092: _PORTAL_ROW.format(r=0),  # drawing the Ancaria list (FUN_00721b10, mode 5)
+    0x00722330: _PORTAL_ROW.format(r=3),  # drawing the Underworld list (mode 6)
+    0x00722133: _PORTAL_TEXT,  # mode 5: the row's text from text_by_id (EAX), the row in EBP
+    0x007223e2: _PORTAL_TEXT,  # mode 6
+    # busy_dialog_build(2) (0x00722500), the list's layout: 0x1b8 pixels high in a single player game, too little for
+    # its 13 rows (the last one lies under the button). With the town portal on it gets the 32 pixels a network game
+    # adds, and 32 more for the portal's row while it is shown.
+    0x00722617: f"if (c->r[2] == 0x1b8u && rd32({TOWN_PORTAL_ON:#x}u)) "
+                f"c->r[2] += rd32({TOWN_PORTAL_ROW:#x}u) ? 0x40u : 0x20u;",
+}
+# busy_dialog_react(4, row) (0x00720a80, case 4) posts the picked portal to the kernel (event 0x16); the town
+# portal's row (13 Ancaria, 27 Underworld) goes to the runtime instead and the dialog closes as after any pick.
+NATIVE_JUMPS[0x00720e3b] = (0x00720ea7, f"rd32({TOWN_PORTAL_ROW:#x}u) && (c->r[1] == 13u || c->r[1] == 27u) && "
+                                        f"(wr32({TOWN_PORTAL_PICK:#x}u, c->r[1] + 1u), 1)")
 # The C runtime's _ftol of Sacred.exe, which the x87 runs take in as an operation (x87_fast.Compiler.call): entry ->
 # (length and FNV-1a of its code, offset of its FISTP m64, offset of its RET, instructions a call executes). The
 # lowering is tied to those bytes: with any others the call stays a call.
@@ -580,6 +613,10 @@ def generate(module: Module) -> list[str]:
         except R.TableError as error:
             raise SystemExit(f"{RESOLUTION_SITES}: {error}") from None
 
+        used = max([c.address + 8 for c in resolution.cells] + [a + len(b) for a, b in resolution.blobs])
+        if not used <= TOWN_PORTAL_ROW < TOWN_PORTAL_ON + 4 <= resolution.inset:
+            raise SystemExit(f"{RESOLUTION_SITES}: the cells reach the town portal's words at {TOWN_PORTAL_ROW:#x}")
+
     resolution_used: set[int] = set()
     hooks_used: set[int] = set()
 
@@ -601,7 +638,12 @@ def generate(module: Module) -> list[str]:
 
             return [f"if ({condition}) {{ {tr.leave(target)} }}"], []
 
-        hook = resolution.hooks.get(ins.addr) if resolution else None
+        step = NATIVE_STEPS.get(ins.addr) if module.filename == "Sacred.exe" else None
+        if step:
+            hooks_used.add(ins.addr)
+            return [step], []
+
+        hook =resolution.hooks.get(ins.addr) if resolution else None
         if not hook:
             return [], []
 

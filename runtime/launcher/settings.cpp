@@ -230,6 +230,16 @@ const std::vector<Option>& options() {
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},
+        {"TOWN_PORTAL",
+         Section::gameplay,
+         "Town portal",
+         "F7 sends the hero to the nearest teleporter it has already opened and remembers the spot. The "
+         "teleporters' list then has one more entry, Your portal, which brings the hero back. F7 again moves the "
+         "portal, Shift+F7 removes it. TOWN_PORTAL_KEY in Settings.cfg picks another function key. Single player "
+         "only.",
+         {{"", "Off"}, {"1", "On"}},
+         {"0"},
+         ""},
         {"GAMEPAD",
          Section::gameplay,
          "Controller",
@@ -371,6 +381,10 @@ std::string summary(const SettingsFile& settings, const ScreenSize& size, bool f
 
     if (choice("AUTO_PICKUP") == 1) {
         text += ", auto pick-up";
+    }
+
+    if (choice("TOWN_PORTAL") == 1) {
+        text += ", town portal";
     }
 
     if (choice("GAMEPAD") == 1) {

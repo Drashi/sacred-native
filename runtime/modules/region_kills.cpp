@@ -78,8 +78,7 @@ std::string RegionKills::format(uint32_t hero_class, uint32_t experience, const 
     std::ostringstream out;
     out << "REGION_KILLS 1 " << hero_class << ' ' << experience << ' ' << rows.size() << '\n';
     for (const auto& row : rows) {
-        out << row.row << ' ' << row.region << ' ' << row.total << ' ' << row.remaining << ' ' << row.announced
-            << '\n';
+        out << row.row << ' ' << row.region << ' ' << row.total << ' ' << row.remaining << ' ' << row.announced << '\n';
     }
 
     return out.str();
@@ -130,7 +129,8 @@ std::vector<RegionKills::Row> RegionKills::restore(const std::vector<Row>& curre
 }
 
 RegionKills::RegionKills(std::function<void(const std::string&)> log, Options options)
-    : log_(std::move(log)), options_(std::move(options)) {}
+    : log_(std::move(log)), options_(std::move(options)) {
+}
 
 void RegionKills::note(const std::string& line) {
     if (options_.trace && line != last_note_) {

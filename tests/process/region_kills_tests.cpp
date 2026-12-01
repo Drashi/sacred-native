@@ -75,8 +75,8 @@ int main() {
         const std::vector<Row> current = {row(1, 1, 7500, 10, 1), row(2, 2, 7500, 7000, 0), row(3, 3, 5500, 100, 1),
                                           row(7, 7, 1000, 1000, 0)};
         const std::vector<Row> loaded = RegionKills::restore(current, saved);
-        const std::vector<Row> expected = {row(1, 1, 7500, 6123, 0), row(2, 2, 7500, 980, 1),
-                                           row(3, 3, 5500, 5500, 0), row(7, 7, 1000, 1000, 0)};
+        const std::vector<Row> expected = {row(1, 1, 7500, 6123, 0), row(2, 2, 7500, 980, 1), row(3, 3, 5500, 5500, 0),
+                                           row(7, 7, 1000, 1000, 0)};
         check(same(loaded, expected), "kept rows come back, the others start over");
         const std::vector<Row> fresh = RegionKills::restore(current, {});
         const std::vector<Row> full = {row(1, 1, 7500, 7500, 0), row(2, 2, 7500, 7500, 0), row(3, 3, 5500, 5500, 0),

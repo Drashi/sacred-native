@@ -4,6 +4,7 @@
 #include "profiler.h"
 #include "resolution.h"
 #include "auto_pickup.h"
+#include "town_portal.h"
 #include "gamepad_play.h"
 #include <cstdlib>
 #include <cstring>
@@ -362,6 +363,65 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             event("QA_FAST_CLOCK " + std::to_string(fast_clock));
         }
 
+        // TOWN_PORTAL : 1 in Settings.cfg (or SACRED_TOWN_PORTAL=1, which wins): a key sends the hero to the nearest
+        // opened town teleporter and the teleporters' list leads back (town_portal.h). It sees the files the game
+        // opens (the save games) and takes its key before the game does.
+        std::unique_ptr<sacred::TownPortal> town_portal;
+        {
+            const char* env = std::getenv("SACRED_TOWN_PORTAL");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "TOWN_PORTAL");
+            if (!value.empty() && value != "0") {
+                sacred::TownPortal::Options options;
+                options.trace = value == "trace";
+                options.survey = value == "survey";
+                const char* key_env = std::getenv("SACRED_TOWN_PORTAL_KEY");
+                const std::string key =
+                    key_env ? std::string(key_env) : sacred::read_setting(profile + "/Settings.cfg", "TOWN_PORTAL_KEY");
+                options.key = sacred::town_portal_key(key);
+                if (!options.key) {
+                    event("TOWN_PORTAL_KEY_IGNORED '" + key + "' is not F1..F12; F7 is used");
+                    options.key = sacred::town_portal_key("");
+                }
+
+                options.language = sacred::read_setting(profile + "/Settings.cfg", "LANGUAGE");
+                options.save_dir = profile + "/SAVE";
+                town_portal = std::make_unique<sacred::TownPortal>(event, options);
+                environment.file_opened = [live = town_portal.get()](const std::string& path, bool write) {
+                    live->file_opened(path, write);
+                };
+                event("TOWN_PORTAL on key=" + std::to_string(options.key));
+            }
+        }
+
+        // The window host's one input observer: the town portal's key first, then the call trace's mark key.
+        struct PortalInput {
+            sacred::WindowHost* host;
+            ~PortalInput() {
+                if (host) {
+                    host->set_input_observer({});
+                }
+            }
+        } portal_input{town_portal ? host : nullptr};
+        if (town_portal && host) {
+#ifdef SACRED_QA
+            sacred::CallTrace* const traced = trace.get();
+#else
+            void* const traced = nullptr;
+#endif
+            host->set_input_observer([live = town_portal.get(), traced](const sacred::HostEvent& input) {
+                if (live->input(input)) {
+                    return true;
+                }
+#ifdef SACRED_QA
+                return traced && traced->input(input);
+#else
+                (void)traced;
+                return false;
+#endif
+            });
+        }
+
         sacred::Startup startup(control, loader, environment);
         startup.bind();
         // Startup has seeded the profile's Settings.cfg (never the installation's): GFX32 and COMPAT_VIDEO are held
@@ -700,6 +760,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
             if (gamepad) {
                 gamepad->present(sacred::active_control());
+            }
+
+            if (town_portal) {
+                town_portal->present(sacred::active_control());
             }
 
             if (fps_limit != sacred::fps_limit_default) {

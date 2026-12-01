@@ -164,23 +164,6 @@ std::string row_text(const std::string& language) {
 
     return "Your portal";
 }
-
-// SAVE/GAMExx.PAK -> GAMExx (upper case), anything else -> empty.
-std::string save_slot(const std::string& path) {
-    const std::filesystem::path file(path);
-    std::string name = file.filename().string(), parent = file.parent_path().filename().string();
-    for (std::string* text : {&name, &parent}) {
-        for (char& c : *text) {
-            c = char(std::toupper(static_cast<unsigned char>(c)));
-        }
-    }
-
-    if (parent != "SAVE" || name.size() != 10 || name.compare(0, 4, "GAME") || name.compare(6, 4, ".PAK")) {
-        return {};
-    }
-
-    return name.substr(0, 6);
-}
 }
 
 int town_portal_key(const std::string& name) {

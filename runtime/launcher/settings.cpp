@@ -240,6 +240,15 @@ const std::vector<Option>& options() {
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},
+        {"PERSIST_REGION_KILLS",
+         Section::gameplay,
+         "Keep region kill counters",
+         "The regions' enemy counters (Tab, after the region's name) are saved with the save game instead of "
+         "starting over each time the game starts or goes back to the main menu. Each hero keeps its own. Single "
+         "player only.",
+         {{"", "Off"}, {"1", "On"}},
+         {"0"},
+         ""},
         {"GAMEPAD",
          Section::gameplay,
          "Controller",
@@ -385,6 +394,10 @@ std::string summary(const SettingsFile& settings, const ScreenSize& size, bool f
 
     if (choice("TOWN_PORTAL") == 1) {
         text += ", town portal";
+    }
+
+    if (choice("PERSIST_REGION_KILLS") == 1) {
+        text += ", kept region counters";
     }
 
     if (choice("GAMEPAD") == 1) {

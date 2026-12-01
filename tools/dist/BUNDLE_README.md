@@ -59,6 +59,10 @@ locations (`~/GOG Games`, `~/Games`, Wine `drive_c`, Steam, `/opt`), and otherwi
   and uses the portal up. F7 again moves the portal, **Shift+F7** removes it. `TOWN_PORTAL_KEY : F5` (F1..F12;
   `SACRED_TOWN_PORTAL_KEY` wins) picks another key; the game never sees that key (F8 and F9 are its quick load and
   quick save). The portal is kept with the save game, in `SAVE/GAMExx.portal` beside it. Single player only.
+* `PERSIST_REGION_KILLS : 1` / `SACRED_PERSIST_REGION_KILLS=1` (off by default): the regions' enemy counters (Tab,
+  after the region's name; below 1000 the region's quest appears) are kept with the save game, in
+  `SAVE/GAMExx.regionkills` beside it, instead of starting over each time the game starts or goes back to the main
+  menu. Each hero keeps its own counters; a save without that file starts every region over. Single player only.
 * `GAMEPAD : 1` / `SACRED_GAMEPAD=1` (off by default): play with a game controller (Xbox, PlayStation, Switch and
   others SDL knows). Mouse and keyboard keep working beside it. Buttons are named as on an Xbox pad; "LT +" means
   with the left trigger held.

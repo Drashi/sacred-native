@@ -107,6 +107,8 @@ Alt+Enter (Option+Enter on macOS) switches between window and fullscreen while y
 
 - **Auto pick-up** (off by default): the hero picks up the loot it walks past, filtered by the game's own pick-up
   setting from the in-game Options.
+- **Kept region kill counters** (off by default): the regions' enemy counters (Tab) are saved with the save game
+  instead of starting over whenever the game starts or goes back to the main menu.
 - **Controller** (off by default) plays the game with a gamepad: the left stick walks, A attacks the nearest enemy in
   the stick's direction, the other buttons are combat arts, potions and windows; in menus, message boxes and NPC
   dialogs the D-pad jumps between the entries, and the inventory's tabs and windows have buttons of their own.

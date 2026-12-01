@@ -276,6 +276,10 @@ add_test(NAME movie_pacer COMMAND movie_pacer_tests)
 add_executable(wheel_tests tests/menu/wheel_tests.cpp)
 target_compile_options(wheel_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
 add_test(NAME wheel_notches COMMAND wheel_tests)
+add_executable(region_kills_tests tests/process/region_kills_tests.cpp runtime/modules/region_kills.cpp)
+target_link_libraries(region_kills_tests PRIVATE sacred_control)
+target_compile_options(region_kills_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
+add_test(NAME region_kills COMMAND region_kills_tests)
 if(DEFINED ENV{SACRED_FONT_PREFIX})
     set(_sacred_font_default "$ENV{SACRED_FONT_PREFIX}")
 else()
@@ -460,6 +464,7 @@ if(SACRED_BUILD_GAME)
     endif()
     add_executable(sacred-native runtime/modules/main.cpp runtime/modules/profiler.cpp runtime/modules/machine.cpp
         runtime/modules/resolution.cpp runtime/modules/auto_pickup.cpp runtime/modules/town_portal.cpp
+        runtime/modules/region_kills.cpp
         runtime/modules/gamepad_play.cpp
         runtime/modules/gamepad_ui.cpp
         runtime/modules/game_module.cpp)

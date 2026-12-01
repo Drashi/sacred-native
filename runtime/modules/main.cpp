@@ -5,6 +5,7 @@
 #include "resolution.h"
 #include "auto_pickup.h"
 #include "town_portal.h"
+#include "region_kills.h"
 #include "gamepad_play.h"
 #include <cstdlib>
 #include <cstring>
@@ -387,11 +388,38 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                 options.language = sacred::read_setting(profile + "/Settings.cfg", "LANGUAGE");
                 options.save_dir = profile + "/SAVE";
                 town_portal = std::make_unique<sacred::TownPortal>(event, options);
-                environment.file_opened = [live = town_portal.get()](const std::string& path, bool write) {
-                    live->file_opened(path, write);
-                };
                 event("TOWN_PORTAL on key=" + std::to_string(options.key));
             }
+        }
+
+        // PERSIST_REGION_KILLS : 1 in Settings.cfg (or SACRED_PERSIST_REGION_KILLS=1, which wins): the regions' kill
+        // counts are kept with the save game instead of starting over (region_kills.h).
+        std::unique_ptr<sacred::RegionKills> region_kills;
+        {
+            const char* env = std::getenv("SACRED_PERSIST_REGION_KILLS");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "PERSIST_REGION_KILLS");
+            if (!value.empty() && value != "0") {
+                sacred::RegionKills::Options options;
+                options.trace = value == "trace";
+                options.save_dir = profile + "/SAVE";
+                region_kills = std::make_unique<sacred::RegionKills>(event, options);
+                event("PERSIST_REGION_KILLS on");
+            }
+        }
+
+        // Both keep something beside the save games, so both see the files the game opens.
+        if (town_portal || region_kills) {
+            environment.file_opened = [portal = town_portal.get(), kills = region_kills.get()](const std::string& path,
+                                                                                               bool write) {
+                if (portal) {
+                    portal->file_opened(path, write);
+                }
+
+                if (kills) {
+                    kills->file_opened(path, write);
+                }
+            };
         }
 
         // The window host's one input observer: the town portal's key first, then the call trace's mark key.
@@ -764,6 +792,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
             if (town_portal) {
                 town_portal->present(sacred::active_control());
+            }
+
+            if (region_kills) {
+                region_kills->present(sacred::active_control());
             }
 
             if (fps_limit != sacred::fps_limit_default) {

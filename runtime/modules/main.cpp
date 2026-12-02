@@ -541,6 +541,21 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
+        // QUEST_RUNES : 1 in Settings.cfg (or SACRED_QUEST_RUNES=1, which wins; =trace logs each draw on stderr): the
+        // rune a quest gives comes more often for the arts the hero has at a higher level. The generated code of the
+        // rune draw (tools/lift/generate.py QUEST_RUNES_ON, runtime/sacred/native.c) reads the switch from a guest
+        // word, which stays 0 in a network game.
+        uint32_t quest_runes = 0;
+        {
+            const char* env = std::getenv("SACRED_QUEST_RUNES");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "QUEST_RUNES");
+            if (!value.empty() && value != "0") {
+                quest_runes = value == "trace" ? 2u : 1u;
+                event("QUEST_RUNES on");
+            }
+        }
+
         // GAMEPAD : 1 in Settings.cfg (or SACRED_GAMEPAD=1, which wins): play with a game controller (gamepad_play.h).
         std::unique_ptr<sacred::GamepadPlay> gamepad;
         if (host) {
@@ -796,6 +811,11 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
             if (region_kills) {
                 region_kills->present(sacred::active_control());
+            }
+
+            if (quest_runes) {
+                const bool network = (memory.load32(0x0182ebecu) & 0xffu) != 0;
+                memory.store32(0x01831fd0u, network ? 0u : quest_runes);
             }
 
             if (fps_limit != sacred::fps_limit_default) {

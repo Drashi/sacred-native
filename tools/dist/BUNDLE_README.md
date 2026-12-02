@@ -59,6 +59,11 @@ locations (`~/GOG Games`, `~/Games`, Wine `drive_c`, Steam, `/opt`), and otherwi
   and uses the portal up. F7 again moves the portal, **Shift+F7** removes it. `TOWN_PORTAL_KEY : F5` (F1..F12;
   `SACRED_TOWN_PORTAL_KEY` wins) picks another key; the game never sees that key (F8 and F9 are its quick load and
   quick save). The portal is kept with the save game, in `SAVE/GAMExx.portal` beside it. Single player only.
+* `QUEST_RUNES : 1` / `SACRED_QUEST_RUNES=1` (off by default): the rune a quest gives follows the hero's build. Each
+  rune of the class weighs the level the hero has read its art to plus one, so an art at level 9 comes ten times as
+  often as one the hero has not learned, which still comes with its original chance. An art at its highest level
+  weighs 1. Runes from enemies and chests are unchanged. `SACRED_QUEST_RUNES=trace` logs each draw to
+  `sacred-native.log`. Single player only.
 * `PERSIST_REGION_KILLS : 1` / `SACRED_PERSIST_REGION_KILLS=1` (off by default): the regions' enemy counters (Tab,
   after the region's name; below 1000 the region's quest appears) are kept with the save game, in
   `SAVE/GAMExx.regionkills` beside it, instead of starting over each time the game starts or goes back to the main

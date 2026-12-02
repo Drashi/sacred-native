@@ -47,6 +47,8 @@ int main() {
         check(portal.recommended.empty() && portal.index_of("0") == 0, "TOWN_PORTAL is off unless chosen");
         const Option& kills = *find_option("PERSIST_REGION_KILLS");
         check(kills.recommended.empty() && kills.index_of("0") == 0, "PERSIST_REGION_KILLS is off unless chosen");
+        const Option& runes = *find_option("QUEST_RUNES");
+        check(runes.recommended.empty() && runes.index_of("0") == 0, "QUEST_RUNES is off unless chosen");
         const Option& gamepad = *find_option("GAMEPAD");
         check(gamepad.recommended.empty() && gamepad.index_of("0") == 0, "GAMEPAD is off unless chosen");
         for (const auto& option : options()) {
@@ -95,6 +97,12 @@ int main() {
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, town portal",
               "summary with the town portal");
         file.set("TOWN_PORTAL", "0");
+        file.set("QUEST_RUNES", "1");
+        check(summary(file, read_screen_size(file, false), true) ==
+                  "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, quest runes "
+                  "by build",
+              "summary with quest runes by build");
+        file.set("QUEST_RUNES", "0");
         file.set("PERSIST_REGION_KILLS", "1");
         check(summary(file, read_screen_size(file, false), true) ==
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, kept region "

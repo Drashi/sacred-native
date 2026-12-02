@@ -106,6 +106,19 @@ NATIVE_STEPS: Final = {
 # portal's row (13 Ancaria, 27 Underworld) goes to the runtime instead and the dialog closes as after any pick.
 NATIVE_JUMPS[0x00720e3b] = (0x00720ea7, f"rd32({TOWN_PORTAL_ROW:#x}u) && (c->r[1] == 13u || c->r[1] == 27u) && "
                                         f"(wr32({TOWN_PORTAL_PICK:#x}u, c->r[1] + 1u), 1)")
+# Quest runes that favour the hero's build (runtime/sacred/native.c, sacred_quest_rune_reject): the guest word the
+# runtime sets while QUEST_RUNES is on in a single player game (1, or 2 to log each roll). It lies beside the town
+# portal's words; the generator checks that the cells stay below it.
+QUEST_RUNES_ON: Final = 0x01831FD0
+# rune_for_class (0x0045f410) draws a rune type for a hero class, the same chance for every rune of the class's list,
+# for the quest rewards (quest_end through 0x0045fc60, the reward command 0x004ac940). At 0x0045fbbc the type in ESI
+# is accepted; with the switch on the native check turns that into weighted sampling: it rejects the type with the
+# chance 1 - weight / largest weight (the weight is the hero's own level of the rune's art plus one) and continues at
+# 0x0045fb68, the function's own "draw again" path (frees the list, back to 0x0045f43a). The class is the argument
+# at [ESP + 0x300].
+NATIVE_JUMPS[0x0045fbbc] = (0x0045fb68, f"rd32({QUEST_RUNES_ON:#x}u) && "
+                                        f"sacred_quest_rune_reject(c->r[6], rd32(c->r[4] + 0x300u), "
+                                        f"rd32({QUEST_RUNES_ON:#x}u))")
 # The C runtime's _ftol of Sacred.exe, which the x87 runs take in as an operation (x87_fast.Compiler.call): entry ->
 # (length and FNV-1a of its code, offset of its FISTP m64, offset of its RET, instructions a call executes). The
 # lowering is tied to those bytes: with any others the call stays a call.
@@ -617,6 +630,9 @@ def generate(module: Module) -> list[str]:
         if not used <= TOWN_PORTAL_ROW < TOWN_PORTAL_ON + 4 <= resolution.inset:
             raise SystemExit(f"{RESOLUTION_SITES}: the cells reach the town portal's words at {TOWN_PORTAL_ROW:#x}")
 
+        if not TOWN_PORTAL_ON + 4 <= QUEST_RUNES_ON < QUEST_RUNES_ON + 4 <= resolution.inset:
+            raise SystemExit(f"{RESOLUTION_SITES}: the quest runes' word {QUEST_RUNES_ON:#x} is not free")
+
     resolution_used: set[int] = set()
     hooks_used: set[int] = set()
 
@@ -666,6 +682,7 @@ def generate(module: Module) -> list[str]:
     shard_bytes = 0
     prefix = ('#include "x86.h"\n#include "seh.h"\n#include "intrinsics.h"\n' + LOCAL_ACCESSORS +
               "int sacred_ground_skip_build(uint32_t type);\n"
+              "int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode);\n"
               "uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx);\n"
               "extern uint32_t sacred_record_lru_edx;\n")
     declaration = ('struct GeneratedEntry { uint32_t address; void (*function)(X86*); };\n')

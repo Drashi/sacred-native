@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 void region_00640304(X86* c);
 
@@ -518,4 +519,81 @@ uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx) {
     }
 
     return esi;
+}
+
+/* Quest runes that favour the hero's build (QUEST_RUNES, tools/lift/generate.py NATIVE_JUMPS[0x45fbbc]).
+ * rune_for_class (0x45f410) gives every rune of the class's list the same chance. Weighted sampling by rejection:
+ * the type it accepted is kept with the chance weight / largest weight, else the function draws again. The weight is
+ * the local hero's own level of the rune's art plus one (the runes read, record byte +6, not the items' bonus): an art
+ * the hero does not have weighs 1, the original chance, and each rune read adds 1; an art at the highest level (255,
+ * the game reads no rune above it) weighs 1 again. After too many draws, or for anything but the local hero's class
+ * the type stays. mode: 1 on, 2 on with a line on stderr for each decision. */
+static uint32_t quest_rune_draws, quest_rune_seed;
+
+static uint32_t quest_rune_random(void) {
+    if (!quest_rune_seed) {
+        quest_rune_seed = (uint32_t)time(NULL) * 2654435761u | 1u;
+    }
+
+    quest_rune_seed ^= quest_rune_seed << 13;
+    quest_rune_seed ^= quest_rune_seed >> 17;
+    quest_rune_seed ^= quest_rune_seed << 5;
+    return quest_rune_seed;
+}
+
+static uint32_t quest_rune_weight(uint32_t level) {
+    return level >= 0xffu ? 1u : level + 1u;
+}
+
+int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode) {
+    enum { most_draws = 400 };
+    /* the art of the rune type: u16 at +0x6a of its 0x80-byte record in the type manager (0x43af10) */
+    const uint32_t types = rd32(0x00aab5e4u);
+    uint32_t art = types && type > 0 && type < 0x7e60u ? rd16(types + type * 0x80u + 0x6au) : 0;
+    /* the local hero (object_manager_local_hero 0x603e30): the session's player index into the object manager */
+    const uint32_t session = rd32(0x0182ebe8u), manager = rd32(0x00ad5c40u);
+    const uint32_t index = session ? rd32(session + 0x14u) : 0;
+    const uint32_t first = manager ? rd32(manager + 4u) : 0, last = manager ? rd32(manager + 8u) : 0;
+    const uint32_t hero = index && first && index < (last - first) / 4u ? rd32(first + index * 4u) : 0;
+    if (!art || !hero || rd32(hero + 0x10u) != hero_class) {
+        quest_rune_draws = 0;
+        return 0;
+    }
+
+    /* hero_stats_art_level (0x580a10): two art ids stand for an art of each class */
+    static const uint16_t art_0x425[9] = {0x42d, 0x421, 0, 0x429, 0, 0x431, 0x431, 0x436, 0x442};
+    static const uint16_t art_0x426[9] = {0x42e, 0x422, 0, 0x42a, 0, 0x432, 0x432, 0x437, 0x443};
+    if ((art == 0x425u || art == 0x426u) && hero_class >= 1u && hero_class <= 9u) {
+        const uint16_t mapped = (art == 0x425u ? art_0x425 : art_0x426)[hero_class - 1u];
+        art = mapped ? mapped : art;
+    }
+
+    /* the hero's arts: 0x16-byte records (id u16 +4, own level u8 +6) from statistics +0x102 to +0x106 */
+    const uint32_t stats = hero + 0x3a8u;
+    const uint32_t begin = rd32(stats + 0x102u), end = rd32(stats + 0x106u);
+    const uint32_t count = begin && end > begin ? (end - begin) / 0x16u : 0;
+    uint32_t largest = 1, level = 0;
+    for (uint32_t i = 0; i < count && i < 512u; ++i) {
+        const uint32_t record = begin + i * 0x16u, own = rd8(record + 6u);
+        if (quest_rune_weight(own) > largest) {
+            largest = quest_rune_weight(own);
+        }
+
+        if (rd16(record + 4u) == art) {
+            level = own;
+        }
+    }
+
+    const uint32_t weight = quest_rune_weight(level);
+    const int reject = largest && ++quest_rune_draws < most_draws && quest_rune_random() % largest >= weight;
+    if (mode == 2u) {
+        fprintf(stderr, "QUEST_RUNES type=%#x art=%#x level=%u weight=%u/%u draw=%u %s\n", type, art, level, weight,
+                largest, quest_rune_draws, reject ? "again" : "kept");
+    }
+
+    if (!reject) {
+        quest_rune_draws = 0;
+    }
+
+    return reject;
 }

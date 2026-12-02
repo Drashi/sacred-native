@@ -240,6 +240,17 @@ const std::vector<Option>& options() {
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},
+        {"QUEST_RUNES",
+         Section::gameplay,
+         "Quest runes follow your build",
+         "The rune a quest gives is more likely to be one of the combat arts you have raised: each art weighs its "
+         "level plus one, so an art at level 9 comes ten times as often as one you have not learned yet, which "
+         "still comes as before. An art at its highest level counts as not learned. Runes from enemies and chests "
+         "are unchanged. "
+         "Single player only.",
+         {{"", "Off"}, {"1", "On"}},
+         {"0"},
+         ""},
         {"PERSIST_REGION_KILLS",
          Section::gameplay,
          "Keep region kill counters",
@@ -394,6 +405,10 @@ std::string summary(const SettingsFile& settings, const ScreenSize& size, bool f
 
     if (choice("TOWN_PORTAL") == 1) {
         text += ", town portal";
+    }
+
+    if (choice("QUEST_RUNES") == 1) {
+        text += ", quest runes by build";
     }
 
     if (choice("PERSIST_REGION_KILLS") == 1) {

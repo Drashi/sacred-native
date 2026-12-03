@@ -29,12 +29,36 @@ with `-DSACRED_QA=OFF`.
 system: the runtime without game code (`-DSACRED_GAME_MODULE=ON`), the launcher, the translator with the recipe, a
 Python with its standard library only, Zig as a fallback compiler and the bundled libraries with their licenses.
 Users read `tools/dist/BUNDLE_README.md` (Linux) or `tools/dist/macos/BUNDLE_README.md`. On macOS the result is
-`dist/Sacred Native.app`, packed into `dist/sacred-native-macos-arm64.zip`. The logo is
+`dist/Sacred Native.app`, packed into `dist/sacred-native-macos-arm64.zip`; on Linux it is
+`dist/sacred-native-linux-arm64.tar.gz` or `dist/sacred-native-linux-x86_64.tar.gz`, after the machine. The logo is
 `data/icons/sacred-native-1024.png`; the bundles make the app icon from it and carry it for the windows and the Linux
 desktop entry (`data/icons/README.md`).
 The bundle ships the committed tree: the scripts refuse a working tree that differs from `HEAD`
 (`BUNDLE_ALLOW_DIRTY=1` for a local trial), take the translator sources and menu pictures from the commit, and
 check the finished archive for uncommitted files and for paths of the build machine.
+
+### Linux x86_64
+
+On an x86_64 machine everything above works as it is (gcc or clang; `tools/build_ffmpeg.sh` uses nasm when present,
+the C decoders otherwise). On a Linux ARM64 machine the x86_64 build is cross-compiled with clang and lld against an
+amd64 sysroot that `tools/build_x86_64_sysroot.sh` assembles from the distribution's packages, without root; the
+tests run through `qemu-x86_64` (qemu-user), GL tests on the sysroot's Mesa llvmpipe. The private prefixes get
+their own directories (`build/linux-deps-x86_64`, `build/ffmpeg-x86_64`), so the ARM64 tree is not touched:
+
+```sh
+tools/build_x86_64_sysroot.sh                                  # build/x86_64-sysroot/root
+SACRED_TARGET_ARCH=x86_64 tools/build_linux_deps.sh            # SDL2, FreeType
+SACRED_TARGET_ARCH=x86_64 tools/build_ffmpeg.sh                # pinned LGPL FFmpeg
+cmake -S . -B build/x86_64 --toolchain cmake/toolchain-x86_64-linux-gnu.cmake -DSACRED_BUILD_GAME=ON \
+    -DSACRED_GENERATED_DIR="$PWD/build/game/generated"         # the generated C is the same for every host
+cmake --build build/x86_64 -j && ctest --test-dir build/x86_64
+SACRED_TARGET_ARCH=x86_64 tools/dist/make_bundle.sh            # dist/sacred-native-linux-x86_64.tar.gz
+```
+
+The binaries require the sysroot's glibc and libstdc++ at least. The sysroot is Ubuntu 22.04 (`SYSROOT_SUITE`, default
+`jammy`: glibc 2.35, GCC 12's libstdc++), older than the build machine on purpose: a sysroot of a newer release
+makes the bundle require that release (Ubuntu 26.04's glibc versions `sqrtf`, `acosf`, `atan2f` anew as 2.43).
+`SACRED_X86_64_SYSROOT` puts the sysroot elsewhere; every script and the toolchain read it.
 
 ## Tests
 

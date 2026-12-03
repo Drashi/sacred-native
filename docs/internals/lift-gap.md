@@ -41,3 +41,7 @@ Findings
 - Fix: `repair:0x13475e:0x134762` and `repair:0xd004c:0xd0051` in `tools/lift/export_exe.sh`. The later
   `vtables`/`immediates` passes leave 0x53475f alone (it is then inside an instruction of a function).
   `tools/lift/check_export.sh` runs the sweep, which fails on any hole that is not listed in its `KNOWN` table.
+
+Hashes: old blocks_ir_sha256 88e6b06952c8198229151856fe1523f7fed3e58bc38fc409b26016943aa9a668 (1,293,770
+instructions); new ae1291d3ebd88d7a3e8671656b2be41a1f9ea3ce266cd713f701b3e18b7ffb74 (1,293,770: the two stray
+decodes gave way to the two real instructions). `sweep_fallthrough.py` on the new export: `FALLTHROUGH_HOLES unknown=0`.

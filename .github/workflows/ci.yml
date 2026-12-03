@@ -26,7 +26,8 @@ jobs:
       - name: Check the layout
         run: bash tools/check_format.sh
 
-  linux:
+  linux-build:
+    name: linux-build (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +69,20 @@ jobs:
         with:
           name: sacred-native-linux-${{ matrix.arch }}
           path: dist/sacred-native-linux-${{ matrix.arch }}.tar.gz
+
+  # The required check "linux" (ruleset of main): passes only when every architecture above passed, so the ruleset
+  # does not name the matrix entries.
+  linux:
+    if: always()
+    needs: [linux-build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every Linux architecture passed
+        env:
+          RESULT: ${{ needs.linux-build.result }}
+        run: |
+          echo "linux-build: $RESULT"
+          [ "$RESULT" = success ]
 
   macos:
     # macOS 26 with Xcode 26: its actool compiles the app's Icon Composer icon (make_bundle_macos.sh). The binaries

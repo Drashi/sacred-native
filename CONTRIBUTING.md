@@ -92,8 +92,8 @@ tools/check_format.sh                           # everything, as CI checks it
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push and pull request: the layout check, the build and `ctest` on Linux
-ARM64 and macOS Apple Silicon (without the game, so the tests that read an installation are not registered), and
-both release bundles with their checks. Run the tests with your installation locally before asking for a review.
+ARM64, Linux x86_64 (Ubuntu 22.04, so the bundle needs glibc 2.35 only) and macOS Apple Silicon (without the game, so
+the tests that read an installation are not registered), and the three release bundles with their checks. Run the tests with your installation locally before asking for a review.
 
 ## Releases
 

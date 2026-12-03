@@ -67,7 +67,9 @@ Download the bundle for your system from the [releases page](https://github.com/
 ### Linux (ARM64 and x86_64)
 
 1. Unpack the bundle for your machine (`sacred-native-linux-arm64.tar.gz` or `sacred-native-linux-x86_64.tar.gz`)
-   anywhere and start `./sacred-launcher` in its folder.
+   anywhere and start `./sacred-launcher` in its folder. The x86_64 bundle needs glibc 2.35 or newer (Ubuntu 22.04,
+   Debian 12, Fedora 36, Linux Mint 21 and later), the ARM64 one is built on Ubuntu 24.04; both use the system's
+   OpenGL, X11 or Wayland and PulseAudio or ALSA.
 2. Optional: `./install-desktop-entry.sh` adds Sacred Native with its icon to your desktop's application menu, for
    your user only. `--uninstall` removes it again; run it again after moving the folder.
 

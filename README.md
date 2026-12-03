@@ -5,7 +5,7 @@
 <h1 align="center">Sacred Native</h1>
 
 <p align="center">
-  A native port of <b>Sacred Gold</b> for macOS on Apple Silicon and Linux ARM64.<br>
+  A native port of <b>Sacred Gold</b> for macOS on Apple Silicon and Linux (ARM64 and x86_64).<br>
   Your own copy of the game, without Windows, Wine or an emulator, at any screen size and frame rate.
 </p>
 
@@ -64,9 +64,12 @@ Download the bundle for your system from the [releases page](https://github.com/
 3. Open **Sacred Native**. The compiler comes from Xcode's command line tools when they are installed, otherwise from
    the bundled Zig.
 
-### Linux (ARM64)
+### Linux (ARM64 and x86_64)
 
-1. Unpack the bundle anywhere and start `./sacred-launcher` in its folder.
+1. Unpack the bundle for your machine (`sacred-native-linux-arm64.tar.gz` or `sacred-native-linux-x86_64.tar.gz`)
+   anywhere and start `./sacred-launcher` in its folder. The x86_64 bundle needs glibc 2.35 or newer (Ubuntu 22.04,
+   Debian 12, Fedora 36, Linux Mint 21 and later), the ARM64 one is built on Ubuntu 24.04; both use the system's
+   OpenGL, X11 or Wayland and PulseAudio or ALSA.
 2. Optional: `./install-desktop-entry.sh` adds Sacred Native with its icon to your desktop's application menu, for
    your user only. `--uninstall` removes it again; run it again after moving the folder.
 
@@ -128,7 +131,8 @@ build/game/sacred-native --assets "$SACRED_ASSETS"
 ```
 
 `tools/dist/make_bundle.sh` builds the same bundle the releases carry: on macOS `dist/Sacred Native.app` and
-`dist/sacred-native-macos-arm64.zip`.
+`dist/sacred-native-macos-arm64.zip`, on Linux `dist/sacred-native-linux-<arm64|x86_64>.tar.gz` for the machine's
+architecture (or the x86_64 one cross-built on ARM64, see CONTRIBUTING.md).
 
 ## How it works
 

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Builds the self-contained Linux ARM64 bundle: dist/sacred-native-linux-arm64/ and
-# dist/sacred-native-linux-arm64.tar.gz.
+# Builds the self-contained Linux bundle for this machine's architecture: dist/sacred-native-linux-arm64/ and
+# dist/sacred-native-linux-arm64.tar.gz on ARM64, dist/sacred-native-linux-x86_64{,.tar.gz} on x86_64.
 #   tools/dist/make_bundle.sh [--no-build]
-# Env: JOBS, DIST_BUILD_DIR (default build/dist), SACRED_FFMPEG_PREFIX (default build/ffmpeg/prefix),
+#   SACRED_TARGET_ARCH=x86_64 tools/dist/make_bundle.sh   # on Linux ARM64: the x86_64 bundle, cross-built
+#                                                          # (cmake/toolchain-x86_64-linux-gnu.cmake), checked
+#                                                          # through qemu-x86_64
+# Env: JOBS, DIST_BUILD_DIR (default build/dist, build/dist-x86_64 when cross-built), SACRED_FFMPEG_PREFIX (default
+#      build/ffmpeg/prefix, build/ffmpeg-x86_64/prefix when cross-built),
 #      RECIPE (a recipe other than the committed data/recipe.json.gz; local trials only, with BUNDLE_ALLOW_DIRTY=1),
 #      BUNDLE_ZIG=0 (leave the fallback compiler out: the player then needs cc, gcc or clang).
 #
@@ -16,17 +20,33 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 source tools/dist/bundle_common.sh
-name=sacred-native-linux-arm64
+[ "$(uname -s)" = Darwin ] && exec bash tools/dist/make_bundle_macos.sh "$@"
+arch="${SACRED_TARGET_ARCH:-$(uname -m)}"
+case "$(uname -s) $(uname -m) $arch" in
+    "Linux aarch64 aarch64" | "Linux x86_64 x86_64" | "Linux aarch64 x86_64") ;;
+    *) echo "make_bundle.sh: Linux aarch64 or x86_64 (or x86_64 cross-built on aarch64), or macOS arm64 only" >&2
+       exit 1 ;;
+esac
+# Cross build: the target's tools (strip, nm), and its loader and programs run through qemu-x86_64 for the checks.
+suffix='' cross=() tool_prefix='' run=()
+if [ "$arch" != "$(uname -m)" ]; then
+    suffix=-$arch tool_prefix=x86_64-linux-gnu-
+    cross=(--toolchain "$root/cmake/toolchain-x86_64-linux-gnu.cmake")
+    [ -n "${SACRED_X86_64_SYSROOT:-}" ] || bash tools/build_x86_64_sysroot.sh
+    sysroot=$(cd "${SACRED_X86_64_SYSROOT:-build/x86_64-sysroot/root}" && pwd -P)
+    command -v qemu-x86_64 >/dev/null || { echo "make_bundle.sh: qemu-x86_64 (qemu-user) is missing" >&2; exit 1; }
+    run=(qemu-x86_64 -L "$sysroot")
+fi
+case "$arch" in
+    aarch64) name=sacred-native-linux-arm64 loader=ld-linux-aarch64 ;;
+    x86_64) name=sacred-native-linux-x86_64 loader=ld-linux-x86-64 ;;
+esac
 out=dist/$name
-build="${DIST_BUILD_DIR:-build/dist}"
-ffmpeg="${SACRED_FFMPEG_PREFIX:-$root/build/ffmpeg/prefix}"
+build="${DIST_BUILD_DIR:-build/dist$suffix}"
+ffmpeg="${SACRED_FFMPEG_PREFIX:-$root/build/ffmpeg$suffix/prefix}"
+deps=$root/build/linux-deps$suffix/prefix
 recipe="${RECIPE:-$root/data/recipe.json.gz}"
 tools=$root/build/dist-tools
-[ "$(uname -s)" = Darwin ] && exec bash tools/dist/make_bundle_macos.sh "$@"
-if [ "$(uname -m)" != aarch64 ] || [ "$(uname -s)" != Linux ]; then
-    echo "make_bundle.sh: Linux aarch64 or macOS arm64 only" >&2
-    exit 1
-fi
 if [ ! -s "$recipe" ]; then
     echo "make_bundle.sh: no recipe at $recipe (tools/lift/recipe.py make, or RECIPE=FILE)" >&2
     exit 1
@@ -34,11 +54,20 @@ fi
 
 # Pinned third-party tools that travel in the bundle (official release archives, checked by SHA-256).
 zig_version=0.17.1
-zig_url=https://ziglang.org/download/$zig_version/zig-aarch64-linux-$zig_version.tar.xz
-zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
 python_release=https://github.com/astral-sh/python-build-standalone/releases/download/20261026
-python_url="$python_release/cpython-3.13.18%2B20261026-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
-python_sha=578d9da1983463ffb0c8c98ab0da2f18177f44069328eb0af847860c1eb05c3e
+case "$arch" in
+    aarch64)
+        zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+        python_sha=578d9da1983463ffb0c8c98ab0da2f18177f44069328eb0af847860c1eb05c3e
+        # glibc headers and stubs zig cc needs for this machine (lib/libc/include/<dir>).
+        zig_libc='aarch64-linux-gnu|aarch64-linux-any|any-linux-any|generic-glibc' ;;
+    x86_64)
+        zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+        python_sha=df15fe60d3ff55bf9dcf25824b5572756bb8816ff93865a273d3301d7066a8b7
+        zig_libc='x86-linux-gnu|x86-linux-any|any-linux-any|generic-glibc' ;;
+esac
+zig_url=https://ziglang.org/download/$zig_version/zig-$arch-linux-$zig_version.tar.xz
+python_url="$python_release/cpython-3.13.18%2B20261026-$arch-unknown-linux-gnu-install_only_stripped.tar.gz"
 fetch() { # url sha256 -> path of the checked archive in $tools
     local file="$tools/$(basename "${1//%2B/+}")"
     mkdir -p "$tools"
@@ -46,17 +75,27 @@ fetch() { # url sha256 -> path of the checked archive in $tools
     printf '%s  %s\n' "$2" "$file" | sha256sum --check --status || { echo "checksum mismatch: $file" >&2; exit 1; }
     echo "$file"
 }
+# ldd_of EXE [LIBRARY_PATH]: the libraries EXE resolves, as ldd lists them; for a cross build through the target's
+# loader under qemu, which resolves the system's libraries in the sysroot.
+ldd_of() {
+    if [ -n "$suffix" ]; then
+        env -u LD_LIBRARY_PATH "${run[@]}" "$sysroot/usr/lib64/$loader.so.2" ${2:+--library-path "$2"} --list "$1"
+    else
+        env -u LD_LIBRARY_PATH ${2:+LD_LIBRARY_PATH="$2"} ldd "$1"
+    fi
+}
 
 bundle_require_clean_tree
 if [ "${1:-}" != --no-build ]; then
-    [ -e "$ffmpeg/lib/pkgconfig/libavcodec.pc" ] || bash tools/build_ffmpeg.sh
-    [ -e build/linux-deps/prefix/lib/pkgconfig/sdl2.pc ] || bash tools/build_linux_deps.sh
+    [ -e "$ffmpeg/lib/pkgconfig/libavcodec.pc" ] || SACRED_TARGET_ARCH=$arch bash tools/build_ffmpeg.sh
+    [ -e "$deps/lib/pkgconfig/sdl2.pc" ] || SACRED_TARGET_ARCH=$arch bash tools/build_linux_deps.sh
     # SACRED_GENERATED_DIR points at a directory without shards: the runtime is built alone.
-    cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DSACRED_STRICT=ON -DSACRED_BUILD_GAME=ON \
+    cmake -S . -B "$build" ${cross[@]+"${cross[@]}"} \
+        -DCMAKE_BUILD_TYPE=Release -DSACRED_STRICT=ON -DSACRED_BUILD_GAME=ON \
         -DSACRED_GAME_MODULE=ON \
         -DSACRED_RELOCATABLE=ON -DSACRED_QA=OFF -DSACRED_FFMPEG_PREFIX="$ffmpeg" \
         -DSACRED_GENERATED_DIR="$root/$build/no-shards" \
-        $( [ -d "$build" ] || echo -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ )
+        $( [ -d "$build" ] || [ -n "$suffix" ] || echo -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ )
     cmake --build "$build" --target sacred-native sacred-launcher --parallel "${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 fi
 
@@ -64,7 +103,8 @@ for exe in sacred-native sacred-launcher; do [ -x "$build/$exe" ] || { echo "mis
 
 # Libraries that stay external: guaranteed by any glibc desktop distribution, or loaded through the GPU/windowing/audio
 # stack that must match the user's drivers and display server (see README).
-baseline='^(linux-vdso|ld-linux-aarch64|libc|libm|libdl|libpthread|librt|libmvec|libstdc\+\+|libgcc_s|libz|libzstd'
+baseline='^(linux-vdso|ld-linux-aarch64|ld-linux-x86-64'
+baseline+='|libc|libm|libdl|libpthread|librt|libmvec|libstdc\+\+|libgcc_s|libz|libzstd'
 baseline+='|libbz2|libexpat|libpng16|libbrotli(common|dec|enc)|libffi'
 baseline+='|libGL|libGLX|libGLdispatch|libOpenGL|libEGL|libGLESv2|libgbm|libdrm|libX[A-Za-z0-9-]*|libxcb[A-Za-z0-9-]*'
 # libXdmcp's own dependencies (Debian/Ubuntu): present wherever the X libraries are.
@@ -79,7 +119,7 @@ mkdir -p "$out/lib" "$out/licenses"
 for exe in sacred-native sacred-launcher; do
     cp "$build/$exe" "$out/$exe"
     # The runtime's symbol table is what the game module links against at load time: keep the dynamic symbols.
-    strip --strip-unneeded "$out/$exe"
+    "${tool_prefix}strip" --strip-unneeded "$out/$exe"
 done
 
 install -m 755 tools/dist/sacred-gold "$out/sacred-gold"
@@ -99,14 +139,17 @@ install -d "$out/tools" && install -m 755 tools/legacy_char_pak.py "$out/tools/l
 declare -A source_of
 for exe in sacred-native sacred-launcher; do
     while read -r soname arrow path _; do
+        # Cross build: the loader under qemu names the sysroot's libraries by their path on the target.
+        [ -z "$suffix" ] || [ -f "$path" ] || [ ! -f "$sysroot$path" ] || path=$sysroot$path
         [ "$arrow" = "=>" ] && [ -f "$path" ] || continue
-        [[ "$soname" =~ $baseline ]] && continue
+        # The loader, which the cross build's listing names by its path (/lib64/ld-linux-x86-64.so.2 => ...).
+        [[ "$soname" =~ $baseline ]] || [[ "$soname" == */* ]] && continue
         [ -n "${source_of[$soname]:-}" ] && continue
         real="$(readlink -f "$path")"
         install -m 755 "$real" "$out/lib/$soname"
-        strip --strip-unneeded "$out/lib/$soname" 2>/dev/null || true
+        "${tool_prefix}strip" --strip-unneeded "$out/lib/$soname" 2>/dev/null || true
         source_of[$soname]="$path"
-    done < <(LD_LIBRARY_PATH="$root/$build:$ffmpeg/lib:$root/build/linux-deps/prefix/lib" ldd "$build/$exe")
+    done < <(ldd_of "$build/$exe" "$root/$build:$ffmpeg/lib:$deps/lib")
 done
 
 [ "${#source_of[@]}" -gt 0 ] || { echo "no libraries bundled?" >&2; exit 1; }
@@ -139,7 +182,8 @@ rm -rf "$py/include" "$py/share" "$py"/lib/{pkgconfig,itcl*,tcl*,tk*,thread*,lib
        "$pylib"/lib-dynload/{_tkinter,_dbm,_curses,_curses_panel}*
 find "$py" -name '__pycache__' -prune -exec rm -rf {} +
 mkdir -p "$pylib/site-packages"
-"$py/bin/python3" -I -B - "$src" <<'PY' || { echo "bundled Python cannot load the translator" >&2; exit 1; }
+python=(${run[@]+"${run[@]}"} "$py/bin/python3")
+"${python[@]}" -I -B - "$src" <<'PY' || { echo "bundled Python cannot load the translator" >&2; exit 1; }
 import sys
 root = sys.argv[1]
 sys.path[:0] = [root + "/tools/lift", root + "/tools/launcher", root + "/third_party/recomp-kit/tools/recomp"]
@@ -149,27 +193,27 @@ PY
 if [ "${BUNDLE_ZIG:-1}" != 0 ]; then
 zig_archive="$(fetch "$zig_url" "$zig_sha")"
 mkdir -p "$out/zig" && tar -C "$out/zig" --strip-components=1 -xJf "$zig_archive"
-# Only what compiling C for this machine needs: the aarch64 glibc headers and stubs, clang's headers, compiler_rt (and
-# the std it is built from); not the other targets' libcs, C++ or sanitizer sources, docs or debugger scripts
+# Only what compiling C for this machine needs: its glibc headers and stubs, clang's headers, compiler_rt (and the std
+# it is built from); not the other targets' libcs, C++ or sanitizer sources, docs or debugger scripts
 # (400 MB -> about 220 MB; checked by compiling and linking a shard with an empty cache).
 for d in "$out"/zig/lib/libc/include/*; do
-    case "${d##*/}" in aarch64-linux-gnu|aarch64-linux-any|any-linux-any|generic-glibc) ;; *) rm -rf "$d" ;; esac
+    [[ "${d##*/}" =~ ^($zig_libc)$ ]] || rm -rf "$d"
 done
 
 rm -rf "$out"/zig/lib/libc/{mingw,musl,wasi,darwin,freebsd,netbsd,openbsd} \
        "$out"/zig/lib/{libtsan,libcxx,libcxxabi,docs,build-web,lldb,init} "$out/zig/doc"
-"$out/zig/zig" cc --version >/dev/null
+${run[@]+"${run[@]}"} "$out/zig/zig" cc --version >/dev/null
 fi
 
 # Self-containment checks: only $ORIGIN/lib in RUNPATH, no build paths anywhere, nothing unresolved.
 for exe in sacred-native sacred-launcher; do
     runpath="$(readelf -d "$out/$exe" | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\]/\2/p')"
     [ "$runpath" = '$ORIGIN/lib' ] || { echo "unexpected RUNPATH of $exe: '$runpath'" >&2; exit 1; }
-    if env -u LD_LIBRARY_PATH ldd "$out/$exe" | grep 'not found' >/dev/null; then
-        echo "unresolved libraries of $exe:" >&2; env -u LD_LIBRARY_PATH ldd "$out/$exe" | grep 'not found' >&2; exit 1
+    if ldd_of "$out/$exe" | grep 'not found' >/dev/null; then
+        echo "unresolved libraries of $exe:" >&2; ldd_of "$out/$exe" | grep 'not found' >&2; exit 1
     fi
 
-    if env -u LD_LIBRARY_PATH ldd "$out/$exe" | grep "$root/build" >/dev/null; then
+    if ldd_of "$out/$exe" | grep "$root/build" >/dev/null; then
         echo "ldd of $exe references $root/build" >&2
         exit 1
     fi
@@ -182,7 +226,7 @@ for f in "$out"/lib/*; do
     fi
 done
 
-nm -D --defined-only "$out/sacred-native" | grep ' recomp_unknown_jump$' >/dev/null ||
+"${tool_prefix}nm" -D --defined-only "$out/sacred-native" | grep ' recomp_unknown_jump$' >/dev/null ||
     { echo "sacred-native does not export the helpers the game module needs" >&2; exit 1; }
 
 # Licenses and notices.
@@ -197,7 +241,7 @@ for d in bochs minimp3 dr_libs stb recomp-kit; do cp "third_party/$d/UPSTREAM.js
 cp third_party/dr_libs/ADMISSION.md "$lic/dr_wav-ADMISSION.md"
 sed -n '/^\/\*/,$p' third_party/dr_libs/dr_wav.h | sed -n '/ALTERNATIVE 1/,$p' > "$lic/dr_wav-LICENSE" || true
 sed -n '/^This software is available under 2 licenses/,$p' third_party/stb/stb_image.h > "$lic/stb-LICENSE" || true
-ffsrc=build/ffmpeg/src depsrc=build/linux-deps/src
+ffsrc=build/ffmpeg$suffix/src depsrc=build/linux-deps$suffix/src
 if [ ! -f "$ffsrc/LICENSE.md" ]; then
     # The pinned FFmpeg source (tools/build_ffmpeg.sh) is gone after a clean: take its license texts from the tarball.
     ffver="$(sed -n 's/^version=//p' tools/build_ffmpeg.sh)" ffsum="$(sed -n 's/^sha256=//p' tools/build_ffmpeg.sh)"

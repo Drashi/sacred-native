@@ -48,11 +48,23 @@ if(APPLE)
     # (docs/ARCHITECTURE.md).
     add_compile_definitions(GL_SILENCE_DEPRECATION)
 endif()
+# Cross builds (cmake/toolchain-x86_64-linux-gnu.cmake) keep their private prefixes apart from the build machine's:
+# build/linux-deps-x86_64, build/ffmpeg-x86_64 (SACRED_TARGET_ARCH=x86_64 tools/build_linux_deps.sh, build_ffmpeg.sh).
+if(CMAKE_CROSSCOMPILING)
+    set(SACRED_PREFIX_SUFFIX "-${CMAKE_SYSTEM_PROCESSOR}")
+else()
+    set(SACRED_PREFIX_SUFFIX "")
+endif()
 if(NOT APPLE)
     # Linux: SDL2 and FreeType from tools/build_linux_deps.sh when that prefix exists (the distribution bundle uses
     # it); otherwise the system's development packages.
-    set(SACRED_LINUX_DEPS "${PROJECT_SOURCE_DIR}/build/linux-deps/prefix" CACHE PATH
+    set(SACRED_LINUX_DEPS "${PROJECT_SOURCE_DIR}/build/linux-deps${SACRED_PREFIX_SUFFIX}/prefix" CACHE PATH
         "Private SDL2/FreeType prefix built by tools/build_linux_deps.sh (used when it exists)")
+    if(CMAKE_CROSSCOMPILING)
+        # The toolchain limits library searches to the sysroot; the private prefixes are searched as they are.
+        get_filename_component(_sacred_real "${SACRED_LINUX_DEPS}" REALPATH)
+        list(APPEND CMAKE_FIND_ROOT_PATH "${SACRED_LINUX_DEPS}" "${_sacred_real}")
+    endif()
     if(EXISTS "${SACRED_LINUX_DEPS}/lib/pkgconfig/sdl2.pc")
         set(ENV{PKG_CONFIG_PATH} "${SACRED_LINUX_DEPS}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
         message(STATUS "SDL2 and FreeType from ${SACRED_LINUX_DEPS}")
@@ -232,12 +244,16 @@ if(SACRED_MOVIES)
     if(DEFINED ENV{SACRED_FFMPEG_PREFIX})
         set(_sacred_ffmpeg_default "$ENV{SACRED_FFMPEG_PREFIX}")
     else()
-        set(_sacred_ffmpeg_default "${PROJECT_SOURCE_DIR}/build/ffmpeg/prefix")
+        set(_sacred_ffmpeg_default "${PROJECT_SOURCE_DIR}/build/ffmpeg${SACRED_PREFIX_SUFFIX}/prefix")
     endif()
     set(SACRED_FFMPEG_PREFIX "${_sacred_ffmpeg_default}" CACHE PATH
         "Pinned minimal LGPL FFmpeg built by tools/build_ffmpeg.sh; the system FFmpeg (pkg-config) is used when absent")
     if(EXISTS "${SACRED_FFMPEG_PREFIX}/lib/pkgconfig/libavcodec.pc")
         set(ENV{PKG_CONFIG_PATH} "${SACRED_FFMPEG_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+        if(CMAKE_CROSSCOMPILING)
+            get_filename_component(_sacred_real "${SACRED_FFMPEG_PREFIX}" REALPATH)
+            list(APPEND CMAKE_FIND_ROOT_PATH "${SACRED_FFMPEG_PREFIX}" "${_sacred_real}")
+        endif()
         if(NOT SACRED_RELOCATABLE)
             set(CMAKE_BUILD_RPATH "${SACRED_FFMPEG_PREFIX}/lib")
             if(APPLE)
@@ -457,8 +473,10 @@ if(SACRED_BUILD_GAME)
     endif()
     # The AArch64 machine outliner turned the region functions (external since the direct calls) into hundreds of
     # thousands of shared fragments, a branch-and-link pair on most memory accesses: +40% game-thread time.
-    include(CheckCCompilerFlag)
-    check_c_compiler_flag(-mno-outline SACRED_HAS_NO_OUTLINE)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        include(CheckCCompilerFlag)
+        check_c_compiler_flag(-mno-outline SACRED_HAS_NO_OUTLINE)
+    endif()
     if(SACRED_HAS_NO_OUTLINE AND TARGET sacred_generated)
         target_compile_options(sacred_generated PRIVATE -mno-outline)
     endif()

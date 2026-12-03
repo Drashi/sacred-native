@@ -1,10 +1,11 @@
 # Architecture
 
-Sacred Native runs Sacred Gold natively on Linux ARM64 and macOS Apple Silicon. The game's own code is kept: `Sacred.exe`,
-`granny.dll` and `tincat2.dll` are translated from x86 to C ahead of time, instruction by instruction, and the result
-runs on a native runtime that replaces Windows, DirectDraw/Direct3D 7, Miles Sound System and the COM/DirectShow movie
-path. No emulator, interpreter, JIT, Wine or QEMU is part of the shipped program. The player's installation is read
-only; everything derived from it (the Ghidra export, generated C, screenshots) is built locally and never committed.
+Sacred Native runs Sacred Gold natively on Linux (ARM64 and x86_64) and macOS Apple Silicon. The game's own code is
+kept: `Sacred.exe`, `granny.dll` and `tincat2.dll` are translated from x86 to C ahead of time, instruction by
+instruction, and the result runs on a native runtime that replaces Windows, DirectDraw/Direct3D 7, Miles Sound System
+and the COM/DirectShow movie path. No emulator, interpreter, JIT, Wine or QEMU is part of the shipped program. The
+player's installation is read only; everything derived from it (the Ghidra export, generated C, screenshots) is built
+locally and never committed.
 
 ## Pipeline
 
@@ -184,10 +185,11 @@ All off by default; see `tools/dist/BUNDLE_README.md` for the user-facing option
 ## Distribution
 
 `tools/dist/make_bundle.sh` builds a relocatable Release binary and copies the non-system libraries (FFmpeg, SDL2,
-FreeType and the SoftFloat library) into `lib/`. On Linux, glibc, the GL/X11/Wayland stack and audio
-client libraries stay external so they match the user's drivers; on macOS everything outside `/usr/lib` and
-`/System/Library` is bundled and ad-hoc signed. The `sacred-launcher` window (and the `sacred-gold` script) takes the installation path, keeps the
-profile in the `SDL_GetPrefPath` directory and logs there.
+FreeType and the SoftFloat library) into `lib/`; one Linux bundle per architecture (`sacred-native-linux-arm64`,
+`sacred-native-linux-x86_64`, the latter also cross-built on ARM64, CONTRIBUTING.md). On Linux, glibc, the
+GL/X11/Wayland stack and audio client libraries stay external so they match the user's drivers; on macOS everything
+outside `/usr/lib` and `/System/Library` is bundled and ad-hoc signed. The `sacred-launcher` window (and the
+`sacred-gold` script) takes the installation path, keeps the profile in the `SDL_GetPrefPath` directory and logs there.
 On macOS the bundle is `Sacred Native.app` (in `sacred-native-macos-arm64.zip`): the executables in `Contents/MacOS`,
 the libraries in `Contents/Frameworks`, the read-only pieces in `Contents/Resources`, where the launcher and the
 script look for them when they run from `Contents/MacOS`; everything they write goes to the profile. The app carries

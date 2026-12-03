@@ -21,6 +21,7 @@ body:
       options:
         - macOS (Apple Silicon)
         - Linux ARM64
+        - Linux x86_64
     validations:
       required: true
   - type: input

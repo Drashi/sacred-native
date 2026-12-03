@@ -1,10 +1,12 @@
 # Labels a pull request from its Conventional Commits title (feat(menu): ... -> feature), so the release notes can
-# group it (.github/release.yml). Runs in the base repository's context but never checks out or runs the pull
-# request's code; the title only reaches the shell through an environment variable.
+# group it (.github/release.yml). Never checks out or runs the pull request's code; the title only reaches the shell
+# through an environment variable. On `pull_request` (GitHub restricts `pull_request_target` on public repositories
+# by default) the token can write labels for branches of this repository only: pull requests from forks are skipped
+# and labelled by hand.
 name: Labels
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened]
 
 permissions:
@@ -12,6 +14,7 @@ permissions:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     steps:
       - name: Label from the title

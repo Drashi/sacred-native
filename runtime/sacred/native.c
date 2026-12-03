@@ -597,3 +597,44 @@ int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode) 
 
     return reject;
 }
+
+/* Quest runes of the hero's own class (FIX_BUGS bit 0, tools/lift/generate.py NATIVE_STEPS[0x45fa4c]). The lists of
+ * rune_for_class (0x45f410) give the Seraphim a Battle Mage rune (0x1521 Lightning Strike), the Battle Mage a Wood
+ * Elf rune (0x1501 Companion of the Woods) and a Seraphim rune (0x1515 Strength of Faith), the Dark Elf a Wood Elf
+ * rune (0x1529 Call of the Ancestors) and the Wood Elf a Battle Mage rune (0x151b Cataract of Agility): a hero cannot
+ * read those (cItemUpgrade::receive_event 0x5cd100 checks the art's class mask), and never gets those runes of its
+ * own from a quest; the Seraphim's 0x1514 (Light) is in no list. The type is drawn again, each entry with the same
+ * chance, from the class's list with those entries where they belong (the art of each checked in Items.pak: record
+ * +0x6a, class mask of the art record). The other classes' lists are right and stay. Entries whose art is 0 (0x1507,
+ * 0x15bc; also 0x15f6, 0x1689 of other lists) stay as well: the function draws again for those, as before. */
+uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class) {
+    static const uint16_t seraphim[] = {0x150b, 0x150f, 0x1511, 0x1512, 0x1513, 0x1514, 0x1515, 0x1516, 0x15c1,
+                                        0x15c2, 0x15c3, 0x15c4, 0x15c5, 0x15eb, 0x15ec, 0x15ed, 0x15ee};
+    static const uint16_t battle_mage[] = {0x14ff, 0x1500, 0x1502, 0x1503, 0x1505, 0x1507, 0x1509,
+                                           0x1510, 0x1517, 0x1518, 0x1519, 0x151a, 0x151b, 0x151c,
+                                           0x151d, 0x151e, 0x151f, 0x1520, 0x1521, 0x1522, 0x1523};
+    static const uint16_t dark_elf[] = {0x15bd, 0x15be, 0x15bf, 0x15c0, 0x15c8, 0x15c9, 0x15ca, 0x15cb,
+                                        0x15cc, 0x15cd, 0x15ce, 0x15cf, 0x15d0, 0x15d1, 0x15d2, 0x15d3};
+    static const uint16_t wood_elf[] = {0x1501, 0x1524, 0x1525, 0x1526, 0x1527, 0x1528, 0x1529, 0x152a, 0x15b9,
+                                        0x15ba, 0x15bb, 0x15bc, 0x15f7, 0x15f8, 0x15f9, 0x15fa, 0x15fb};
+    const uint16_t* list = NULL;
+    uint32_t count = 0;
+    switch (hero_class) {
+    case 1:
+        list = seraphim, count = sizeof seraphim / sizeof *seraphim;
+        break;
+    case 3:
+        list = battle_mage, count = sizeof battle_mage / sizeof *battle_mage;
+        break;
+    case 4:
+        list = dark_elf, count = sizeof dark_elf / sizeof *dark_elf;
+        break;
+    case 5:
+        list = wood_elf, count = sizeof wood_elf / sizeof *wood_elf;
+        break;
+    default:
+        return type;
+    }
+
+    return list[quest_rune_random() % count];
+}

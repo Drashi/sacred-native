@@ -556,6 +556,20 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
+        // FIX_BUGS : 1 in Settings.cfg (or SACRED_FIX_BUGS=1, which wins): fixes of the original's bugs, a bit each
+        // in a guest word that the generated code reads (tools/lift/generate.py FIX_BUGS_ON) and that stays 0 in a
+        // network game. Bit 0: quest rewards give runes of the hero's own class (runtime/sacred/native.c).
+        uint32_t fix_bugs = 0;
+        {
+            const char* env = std::getenv("SACRED_FIX_BUGS");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "FIX_BUGS");
+            if (!value.empty() && value != "0") {
+                fix_bugs = 1u;
+                event("FIX_BUGS on");
+            }
+        }
+
         // GAMEPAD : 1 in Settings.cfg (or SACRED_GAMEPAD=1, which wins): play with a game controller (gamepad_play.h).
         std::unique_ptr<sacred::GamepadPlay> gamepad;
         if (host) {
@@ -816,6 +830,11 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             if (quest_runes) {
                 const bool network = (memory.load32(0x0182ebecu) & 0xffu) != 0;
                 memory.store32(0x01831fd0u, network ? 0u : quest_runes);
+            }
+
+            if (fix_bugs) {
+                const bool network = (memory.load32(0x0182ebecu) & 0xffu) != 0;
+                memory.store32(0x01831fd4u, network ? 0u : fix_bugs);
             }
 
             if (fps_limit != sacred::fps_limit_default) {

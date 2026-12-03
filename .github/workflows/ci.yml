@@ -1,7 +1,7 @@
-# Layout check, build and unit tests on Linux ARM64 and macOS Apple Silicon, and the release bundles with their
-# checks (committed files only, no paths of the build machine in any shipped file). The game itself is not part of
-# CI: tests that read a Sacred Gold installation are only registered when SACRED_ASSETS is set.
-# A pushed tag v* (e.g. v0.1.0) also publishes both bundles as a GitHub release once every job has passed.
+# Layout check, build and unit tests on Linux ARM64, Linux x86_64 and macOS Apple Silicon, and the release bundles
+# with their checks (committed files only, no paths of the build machine in any shipped file). The game itself is not
+# part of CI: tests that read a Sacred Gold installation are only registered when SACRED_ASSETS is set.
+# A pushed tag v* (e.g. v0.1.0) also publishes the three bundles as a GitHub release once every job has passed.
 name: CI
 
 on:
@@ -27,13 +27,28 @@ jobs:
         run: bash tools/check_format.sh
 
   linux:
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          # Ubuntu 22.04: the x86_64 bundle then needs glibc 2.35 only, as the cross build's sysroot
+          # (tools/build_x86_64_sysroot.sh); its Python 3.10 is too old for the translator, hence setup-python.
+          - arch: x86_64
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        if: matrix.arch == 'x86_64'
+        with:
+          python-version: "3.12"
       - name: Development packages
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends build-essential cmake pkg-config python3-venv curl \
+          # nasm: FFmpeg's x86 assembly (tools/build_ffmpeg.sh); unused on ARM64.
+          sudo apt-get install --yes --no-install-recommends build-essential cmake pkg-config python3-venv curl nasm \
             xz-utils libfreetype-dev zlib1g-dev libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev libxss-dev libxxf86vm-dev \
             libwayland-dev libxkbcommon-dev libdecor-0-dev wayland-protocols libpulse-dev libasound2-dev \
@@ -51,8 +66,8 @@ jobs:
         run: bash tools/dist/make_bundle.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: sacred-native-linux-arm64
-          path: dist/sacred-native-linux-arm64.tar.gz
+          name: sacred-native-linux-${{ matrix.arch }}
+          path: dist/sacred-native-linux-${{ matrix.arch }}.tar.gz
 
   macos:
     # macOS 26 with Xcode 26: its actool compiles the app's Icon Composer icon (make_bundle_macos.sh). The binaries

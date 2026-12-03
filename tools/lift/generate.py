@@ -119,6 +119,18 @@ QUEST_RUNES_ON: Final = 0x01831FD0
 NATIVE_JUMPS[0x0045fbbc] = (0x0045fb68, f"rd32({QUEST_RUNES_ON:#x}u) && "
                                         f"sacred_quest_rune_reject(c->r[6], rd32(c->r[4] + 0x300u), "
                                         f"rd32({QUEST_RUNES_ON:#x}u))")
+# Fixes of the original's bugs (FIX_BUGS, runtime/sacred/native.c): the guest word the runtime sets in a single
+# player game, a bit for each fix (bit 0: the quest runes' class lists). It follows the quest runes' word.
+FIX_BUGS_ON: Final = 0x01831FD4
+# rune_for_class (0x0045f410) picks from a fixed list per hero class, and five entries name another class's rune
+# (item record +0x6a: the art, whose class mask says who can read it): the Seraphim's list has 0x1521 (Lightning
+# Strike, Battle Mage), the Battle Mage's 0x1501 (Companion of the Woods, Wood Elf) and 0x1515 (Strength of Faith,
+# Seraphim), the Dark Elf's 0x1529 (Call of the Ancestors, Wood Elf), the Wood Elf's 0x151b (Cataract of Agility,
+# Battle Mage); 0x1514 (Light, Seraphim) is in no list. All paths of the switch meet at 0x0045fa4c with the pick in
+# ESI and the class at [ESP + 0x300]; with bit 0 on the native step draws the type again from the class's corrected
+# list, before the function's own checks and the quest runes' weighting at 0x0045fbbc.
+NATIVE_STEPS[0x0045fa4c] = (f"if (rd32({FIX_BUGS_ON:#x}u) & 1u) "
+                            f"c->r[6] = sacred_quest_rune_own_class(c->r[6], rd32(c->r[4] + 0x300u));")
 # The C runtime's _ftol of Sacred.exe, which the x87 runs take in as an operation (x87_fast.Compiler.call): entry ->
 # (length and FNV-1a of its code, offset of its FISTP m64, offset of its RET, instructions a call executes). The
 # lowering is tied to those bytes: with any others the call stays a call.
@@ -633,6 +645,9 @@ def generate(module: Module) -> list[str]:
         if not TOWN_PORTAL_ON + 4 <= QUEST_RUNES_ON < QUEST_RUNES_ON + 4 <= resolution.inset:
             raise SystemExit(f"{RESOLUTION_SITES}: the quest runes' word {QUEST_RUNES_ON:#x} is not free")
 
+        if not QUEST_RUNES_ON + 4 <= FIX_BUGS_ON < FIX_BUGS_ON + 4 <= resolution.inset:
+            raise SystemExit(f"{RESOLUTION_SITES}: the bug fixes' word {FIX_BUGS_ON:#x} is not free")
+
     resolution_used: set[int] = set()
     hooks_used: set[int] = set()
 
@@ -683,6 +698,7 @@ def generate(module: Module) -> list[str]:
     prefix = ('#include "x86.h"\n#include "seh.h"\n#include "intrinsics.h"\n' + LOCAL_ACCESSORS +
               "int sacred_ground_skip_build(uint32_t type);\n"
               "int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode);\n"
+              "uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class);\n"
               "uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx);\n"
               "extern uint32_t sacred_record_lru_edx;\n")
     declaration = ('struct GeneratedEntry { uint32_t address; void (*function)(X86*); };\n')

@@ -260,6 +260,16 @@ const std::vector<Option>& options() {
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},
+        {"FIX_BUGS",
+         Section::gameplay,
+         "Fix the original's bugs",
+         "Fixes of mistakes in the original game. For now one: quest rewards give runes of your own character. The "
+         "original sometimes gives another character's rune (Cataract of Agility to the Wood Elf, Companion of the "
+         "Woods to the Battle Mage, Lightning Strike to the Seraphim, Strength of Faith to the Battle Mage, Call of "
+         "the Ancestors to the Dark Elf), which cannot be read, and never some of your own. Single player only.",
+         {{"", "Off"}, {"1", "On"}},
+         {"0"},
+         ""},
         {"GAMEPAD",
          Section::gameplay,
          "Controller",
@@ -413,6 +423,10 @@ std::string summary(const SettingsFile& settings, const ScreenSize& size, bool f
 
     if (choice("PERSIST_REGION_KILLS") == 1) {
         text += ", kept region counters";
+    }
+
+    if (choice("FIX_BUGS") == 1) {
+        text += ", original bugs fixed";
     }
 
     if (choice("GAMEPAD") == 1) {

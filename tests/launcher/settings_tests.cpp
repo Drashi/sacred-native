@@ -49,6 +49,8 @@ int main() {
         check(kills.recommended.empty() && kills.index_of("0") == 0, "PERSIST_REGION_KILLS is off unless chosen");
         const Option& runes = *find_option("QUEST_RUNES");
         check(runes.recommended.empty() && runes.index_of("0") == 0, "QUEST_RUNES is off unless chosen");
+        const Option& fixes = *find_option("FIX_BUGS");
+        check(fixes.recommended.empty() && fixes.index_of("0") == 0, "FIX_BUGS is off unless chosen");
         const Option& gamepad = *find_option("GAMEPAD");
         check(gamepad.recommended.empty() && gamepad.index_of("0") == 0, "GAMEPAD is off unless chosen");
         for (const auto& option : options()) {
@@ -109,6 +111,12 @@ int main() {
                   "counters",
               "summary with kept region counters");
         file.set("PERSIST_REGION_KILLS", "0");
+        file.set("FIX_BUGS", "1");
+        check(summary(file, read_screen_size(file, false), true) ==
+                  "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, original bugs "
+                  "fixed",
+              "summary with the original's bugs fixed");
+        file.set("FIX_BUGS", "0");
         file.set("GAMEPAD", "1");
         check(summary(file, read_screen_size(file, false), true) ==
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, controller",

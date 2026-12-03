@@ -1332,6 +1332,7 @@ int main(int, char** argv) {
             option_row("TOWN_PORTAL");
             option_row("QUEST_RUNES");
             option_row("PERSIST_REGION_KILLS");
+            option_row("FIX_BUGS");
             option_row("GAMEPAD");
             content_height = y + scroll - list.y;
             SDL_RenderSetClipRect(renderer, nullptr);

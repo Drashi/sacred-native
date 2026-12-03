@@ -64,6 +64,11 @@ locations (`~/GOG Games`, `~/Games`, Wine `drive_c`, Steam, `/opt`), and otherwi
   often as one the hero has not learned, which still comes with its original chance. An art at its highest level
   weighs 1. Runes from enemies and chests are unchanged. `SACRED_QUEST_RUNES=trace` logs each draw to
   `sacred-native.log`. Single player only.
+* `FIX_BUGS : 1` / `SACRED_FIX_BUGS=1` (off by default): fixes of the original game's bugs. For now one: quest
+  rewards give runes of the hero's own class. The original's lists give the Wood Elf the Battle Mage's Cataract of
+  Agility, the Battle Mage the Wood Elf's Companion of the Woods and the Seraphim's Strength of Faith, the Seraphim
+  the Battle Mage's Lightning Strike and the Dark Elf the Wood Elf's Call of the Ancestors (runes the hero cannot
+  read), and never those runes, nor the Seraphim's Light, to their own class. Single player only.
 * `PERSIST_REGION_KILLS : 1` / `SACRED_PERSIST_REGION_KILLS=1` (off by default): the regions' enemy counters (Tab,
   after the region's name; below 1000 the region's quest appears) are kept with the save game, in
   `SAVE/GAMExx.regionkills` beside it, instead of starting over each time the game starts or goes back to the main

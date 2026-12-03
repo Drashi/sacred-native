@@ -1,4 +1,4 @@
-# Sacred Native (Linux ARM64)
+# Sacred Native (Linux)
 
 A native port of Sacred Gold. It needs **your own installed copy** of the game (the directory containing `Sacred.exe`);
 no game data is part of this download and the installation is only ever read.
@@ -169,6 +169,8 @@ and may start with `~/`, and a relative one is read from the working directory, 
   and CPython (PSF) for the first-start build.
 * From the system: glibc, libstdc++, zlib and the usual desktop libraries (OpenGL/EGL, X11 or Wayland, PulseAudio or
   ALSA). Headless systems may need `libgl1 libpulse0 libasound2 libdecor-0-0 libsamplerate0`.
+  The x86_64 bundle is built against Ubuntu 22.04: it needs glibc 2.35 and the libstdc++ of GCC 12 or newer (Ubuntu
+  22.04, Debian 12, Fedora 36, Linux Mint 21 and later).
 
 FFmpeg is linked dynamically: `lib/libav*.so.*` and `lib/libsw*.so.*` can be replaced by your own build of the same
 sonames. Its source and the script that built these libraries are in `licenses/` (`ffmpeg-*.tar.xz`,

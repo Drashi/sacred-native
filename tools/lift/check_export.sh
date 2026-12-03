@@ -23,6 +23,10 @@ if ! python3 -I tools/lift/sweep_code_pointers.py --exe "$assets/Sacred.exe" --e
     echo "CODE_POINTER_ENTRIES_FAILED"
     exit 1
 fi
+if ! python3 -I tools/lift/sweep_fallthrough.py --export "$trial"; then
+    echo "FALLTHROUGH_HOLES_FAILED"
+    exit 1
+fi
 if test -d analysis/export/sacred-startup; then
     measure analysis/export/sacred-startup > "$trial/shipped.txt"
     diff -u "$recorded" "$trial/shipped.txt" || { echo "EXPORT_SHIPPED_STALE"; exit 1; }

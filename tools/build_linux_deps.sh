@@ -2,21 +2,37 @@
 # Linux: builds SDL2 and FreeType from pinned tarballs into a private prefix, the same versions as on macOS
 # (tools/build_macos_deps.sh), so the runtime and its bundle do not depend on the distribution's packages.
 #   tools/build_linux_deps.sh            -> build/linux-deps/prefix (SDL2, FreeType); CMake prefers this prefix
+#   SACRED_TARGET_ARCH=x86_64 tools/build_linux_deps.sh
+#                                        -> build/linux-deps-x86_64/prefix, cross-built on an ARM64 machine with
+#                                           cmake/toolchain-x86_64-linux-gnu.cmake (tools/build_x86_64_sysroot.sh)
 # Needs the development headers SDL2's back ends compile against (X11, Wayland, xkbcommon, libdecor, PulseAudio,
 # ALSA, PipeWire, EGL/GL, drm/gbm) and zlib; SDL2 loads those libraries at run time (dlopen), so the bundle carries
 # none of them. FFmpeg is built separately by tools/build_ffmpeg.sh. Each step is skipped when its product exists.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Linux ] || { echo "build_linux_deps.sh: Linux only" >&2; exit 1; }
-mkdir -p build/linux-deps
+arch="${SACRED_TARGET_ARCH:-$(uname -m)}" suffix='' cross=() sysroot_map=''
+if [ "$arch" != "$(uname -m)" ]; then
+    [ "$arch" = x86_64 ] || { echo "build_linux_deps.sh: cross builds target x86_64 only" >&2; exit 1; }
+    suffix=-$arch
+    cross=(--toolchain "$PWD/cmake/toolchain-x86_64-linux-gnu.cmake")
+    # SDL2's checks query the sysroot's packages (wayland, pipewire, ...): their paths are inside the sysroot.
+    sysroot=$(cd "${SACRED_X86_64_SYSROOT:-build/x86_64-sysroot/root}" && pwd -P)
+    export PKG_CONFIG_SYSROOT_DIR=$sysroot
+    export PKG_CONFIG_LIBDIR=$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig:$sysroot/usr/share/pkgconfig
+    # Headers of the sysroot by their path on the target (SDL2 keeps PipeWire's __FILE__ strings).
+    sysroot_map=" -ffile-prefix-map=$sysroot="
+fi
+mkdir -p "build/linux-deps$suffix"
 # The physical directory: build/ may be a link, and the compiler names the sources by their real path, which is the
 # one -ffile-prefix-map below has to match.
-root=$(cd build/linux-deps && pwd -P)
+root=$(cd "build/linux-deps$suffix" && pwd -P)
 dl=$root/dl src=$root/src prefix=$root/prefix
 mkdir -p "$dl" "$src" "$prefix"
 jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 # Source paths (__FILE__, debug info) relative to the build root: no path of the build machine in a shipped library.
-cmake_common=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-ffile-prefix-map=$root=." -DCMAKE_INSTALL_PREFIX="$prefix"
+cmake_common=(${cross[@]+"${cross[@]}"}
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-ffile-prefix-map=$root=.$sysroot_map" -DCMAKE_INSTALL_PREFIX="$prefix"
     -DCMAKE_INSTALL_LIBDIR=lib
     -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_RPATH='$ORIGIN')
 

@@ -6,6 +6,9 @@
 # unrelated libraries. On macOS the libraries are identified as @rpath/<name> (dev builds and the bundle set the rpath).
 # FFmpeg compiles its configure line into the libraries (avutil_configuration), so it is configured for the neutral
 # prefix /ffmpeg and installed through DESTDIR: no path of the build machine ends up in a shipped library.
+# SACRED_TARGET_ARCH=x86_64 on a Linux ARM64 machine cross-builds into build/ffmpeg-x86_64/prefix with clang and the
+# sysroot of tools/build_x86_64_sysroot.sh (cmake/toolchain-x86_64-linux-gnu.cmake). Without nasm the x86 assembly
+# is left out (the C decoders remain; the game's movies are small).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # macOS: the deployment target of the runtime and of tools/build_macos_deps.sh. Without it the libraries require the
@@ -13,7 +16,25 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" != Darwin ] || export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 version=8.0.1
 sha256=05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41
-root=$PWD/build/ffmpeg
+arch="${SACRED_TARGET_ARCH:-$(uname -m)}" suffix='' cross=()
+if [ "$arch" != "$(uname -m)" ]; then
+    [ "$(uname -s)" = Linux ] && [ "$arch" = x86_64 ] ||
+        { echo "build_ffmpeg.sh: cross builds target Linux x86_64 only" >&2; exit 1; }
+    suffix=-$arch
+    sysroot=$(cd "${SACRED_X86_64_SYSROOT:-build/x86_64-sysroot/root}" && pwd -P)
+    # FFmpeg keeps its configure line in the library: the sysroot (a path of this machine) goes into a wrapper.
+    mkdir -p "build/ffmpeg$suffix/bin"
+    for c in clang clang++; do
+        printf '#!/bin/sh\nexec %s --target=x86_64-linux-gnu --sysroot=%s -fuse-ld=lld "$@"\n' "$c" "$sysroot" \
+            > "build/ffmpeg$suffix/bin/x86_64-linux-gnu-$c"
+        chmod 755 "build/ffmpeg$suffix/bin/x86_64-linux-gnu-$c"
+    done
+    PATH=$PWD/build/ffmpeg$suffix/bin:$PATH
+    cross=(--enable-cross-compile --arch=x86_64 --target-os=linux --cross-prefix=x86_64-linux-gnu-
+        --cc=x86_64-linux-gnu-clang --cxx=x86_64-linux-gnu-clang++ --ld=x86_64-linux-gnu-clang)
+fi
+case "$arch" in x86_64 | i?86) command -v nasm >/dev/null || cross+=(--disable-x86asm) ;; esac
+root=$PWD/build/ffmpeg$suffix
 dl=$root/dl src=$root/src build=$root/build prefix=$root/prefix
 mkdir -p "$dl"
 tarball=$dl/ffmpeg-$version.tar.xz
@@ -28,7 +49,7 @@ cd "$build"
     --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-network --disable-autodetect \
     --disable-everything --enable-protocol=file --enable-demuxer=asf \
     --enable-decoder=wmv1,wmv2,wmv3,wmav1,wmav2,wmapro --enable-swscale --enable-swresample \
-    --extra-version=sacred-native-minimal
+    --extra-version=sacred-native-minimal ${cross[@]+"${cross[@]}"}
 make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 rm -rf "$root/stage" "$prefix"
 make install DESTDIR="$root/stage"

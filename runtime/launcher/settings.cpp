@@ -263,10 +263,11 @@ const std::vector<Option>& options() {
         {"FIX_BUGS",
          Section::gameplay,
          "Fix the original's bugs",
-         "Fixes of mistakes in the original game. For now one: quest rewards give runes of your own character. The "
-         "original sometimes gives another character's rune (Cataract of Agility to the Wood Elf, Companion of the "
-         "Woods to the Battle Mage, Lightning Strike to the Seraphim, Strength of Faith to the Battle Mage, Call of "
-         "the Ancestors to the Dark Elf), which cannot be read, and never some of your own. Single player only.",
+         "Fixes of mistakes in the original game. Quest rewards give runes of your own character: the original "
+         "sometimes gives another character's rune (Cataract of Agility to the Wood Elf, Companion of the Woods to "
+         "the Battle Mage, Lightning Strike to the Seraphim, Strength of Faith to the Battle Mage, Call of the "
+         "Ancestors to the Dark Elf), which cannot be read, and never some of your own. Chests and other objects no "
+         "longer vanish after loading a save that holds a broken animation for them. Single player only.",
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},

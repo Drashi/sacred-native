@@ -558,14 +558,15 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
         // FIX_BUGS : 1 in Settings.cfg (or SACRED_FIX_BUGS=1, which wins): fixes of the original's bugs, a bit each
         // in a guest word that the generated code reads (tools/lift/generate.py FIX_BUGS_ON) and that stays 0 in a
-        // network game. Bit 0: quest rewards give runes of the hero's own class (runtime/sacred/native.c).
+        // network game. Bit 0: quest rewards give runes of the hero's own class; bit 1: the animation parameters of
+        // a save (runtime/sacred/native.c).
         uint32_t fix_bugs = 0;
         {
             const char* env = std::getenv("SACRED_FIX_BUGS");
             const std::string value =
                 env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "FIX_BUGS");
             if (!value.empty() && value != "0") {
-                fix_bugs = 1u;
+                fix_bugs = 3u;
                 event("FIX_BUGS on");
             }
         }

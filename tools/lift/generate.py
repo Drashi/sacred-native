@@ -122,7 +122,8 @@ NATIVE_JUMPS[0x0045fbbc] = (0x0045fb68, f"rd32({QUEST_RUNES_ON:#x}u) && "
                                         f"sacred_quest_rune_reject(c->r[6], rd32(c->r[4] + 0x300u), "
                                         f"rd32({QUEST_RUNES_ON:#x}u))")
 # Fixes of the original's bugs (FIX_BUGS, runtime/sacred/native.c): the guest word the runtime sets in a single
-# player game, a bit for each fix (bit 0: the quest runes' class lists). It follows the quest runes' word.
+# player game, a bit for each fix (bit 0: the quest runes' class lists, bit 1: the saved animation parameters). It
+# follows the quest runes' word.
 FIX_BUGS_ON: Final = 0x01831FD4
 # rune_for_class (0x0045f410) picks from a fixed list per hero class, and five entries name another class's rune
 # (item record +0x6a: the art, whose class mask says who can read it): the Seraphim's list has 0x1521 (Lightning
@@ -133,6 +134,18 @@ FIX_BUGS_ON: Final = 0x01831FD4
 # list, before the function's own checks and the quest runes' weighting at 0x0045fbbc.
 NATIVE_STEPS[0x0045fa4c] = (f"if (rd32({FIX_BUGS_ON:#x}u) & 1u) "
                             f"c->r[6] = sacred_quest_rune_own_class(c->r[6], rd32(c->r[4] + 0x300u));")
+# cObject3D_serialize (0x0044fc50) saves the running animation's speed, loop count and clock (Granny parameters 2, 3
+# and 0) through one stack double at [ESP + 0x10] and ignores GrannyGetAnimationParameter's result: for an object
+# without a live control it saves what that slot held before, the same value three times. Loading passes speed and
+# loop count to the sequence's attach (vtable +0x2c, 0x0044a6c0: loops clamped to 10000, speed times the game speed),
+# so a stale 3.3e7 makes a chest run 10000 loops of root motion in one update and its bones NaN: it is not drawn.
+# Bit 1: the slot is preset with the defaults a new object's attach gets (speed 1, one loop; clock 0, which loading
+# does not use) before each of the three reads, and on load (after the 0x24-byte block, 0x004500da) values no live
+# animation has are replaced by those defaults (sacred_animation_load, runtime/sacred/native.c).
+NATIVE_STEPS[0x0044fda5] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0x3ff0000000000000ull);"
+NATIVE_STEPS[0x0044fdda] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0x3ff0000000000000ull);"
+NATIVE_STEPS[0x0044fe0c] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0);"
+NATIVE_STEPS[0x004500da] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) sacred_animation_load(c->r[4]);"
 # The C runtime's _ftol of Sacred.exe, which the x87 runs take in as an operation (x87_fast.Compiler.call): entry ->
 # (length and FNV-1a of its code, offset of its FISTP m64, offset of its RET, instructions a call executes). The
 # lowering is tied to those bytes: with any others the call stays a call.
@@ -701,6 +714,7 @@ def generate(module: Module) -> list[str]:
               "int sacred_ground_skip_build(uint32_t type);\n"
               "int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode);\n"
               "uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class);\n"
+              "void sacred_animation_load(uint32_t esp);\n"
               "uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx);\n"
               "extern uint32_t sacred_record_lru_edx;\n")
     declaration = ('struct GeneratedEntry { uint32_t address; void (*function)(X86*); };\n')

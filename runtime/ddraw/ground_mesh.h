@@ -1,5 +1,6 @@
 #pragma once
 #include "../../platform/renderer.h"
+#include "../process/native_walk.h"
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -33,7 +34,8 @@ public:
     explicit GroundMesh(DirectDraw& owner);
     ~GroundMesh();
     // Stand-ins (runtime/sacred/native.c), each true when it handled the call.
-    bool tile_row(X86* c);
+    // The row walk runs through run_tile_row (runtime/process/native_walk.h): `walk` is its native code.
+    bool tile_row(X86* c, NativeWalk walk);
     bool tile_layers(X86* c);
     bool skip_quad(X86* c, unsigned argument_bytes);
     // renderTileRow's quad build for a tile of this type (tools/lift/generate.py NATIVE_JUMPS): water and lava keep

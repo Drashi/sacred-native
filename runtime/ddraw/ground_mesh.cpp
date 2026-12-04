@@ -13,7 +13,6 @@
 namespace sacred {
 namespace {
 // Guest addresses (Sacred.exe, GOG English build) and structure offsets.
-constexpr uint32_t tile_row_entry = 0x0062ae90;   // cWorldView::renderTileRow(device, RowPos*, detail), ret 0xc
 constexpr uint32_t texture_get = 0x0065ed90;      // cTextureMgr2::get(handle, flags) -> cTexture*, ret 8
 constexpr uint32_t layer_record_get = 0x00635fe0; // cMapData::layerRecord(id) -> LayerRecord*, ret 4
 constexpr uint32_t texture_manager = 0x013e7838;  // cTextureMgr2*
@@ -767,7 +766,7 @@ void GroundMesh::draw_ground(Control& control, uint32_t device_pointer) {
     }
 }
 
-bool GroundMesh::tile_row(X86* c) {
+bool GroundMesh::tile_row(X86* c, NativeWalk walk) {
     if (!enabled_) {
         return false;
     }
@@ -797,8 +796,7 @@ bool GroundMesh::tile_row(X86* c) {
     }
 
     in_row_ = active_;
-    c->eip = tile_row_entry;
-    const bool completed = control.run_call();
+    const bool completed = run_tile_row(control, walk);
     in_row_ = false;
     // The game's blend layer list is not used: kept empty, so it never fills up and asks for a flush mid-walk.
     if (completed) {
@@ -858,8 +856,8 @@ void ground_mesh_register(GroundMesh* ground) {
 }
 }
 
-extern "C" int sacred_ground_row(X86* c) {
-    return g_ground && g_ground->tile_row(c);
+extern "C" int sacred_ground_row(X86* c, int (*walk)(X86*)) {
+    return g_ground && g_ground->tile_row(c, walk);
 }
 
 extern "C" int sacred_ground_layers(X86* c) {

@@ -108,6 +108,9 @@ public:
     // Runs the guest function at cpu.eip, just entered by a CALL (its return address is on the stack), until it
     // returns there. False when a non-local transfer left it instead.
     bool run_call();
+    // The same for a call already under way: the guest code at cpu.eip runs until it returns through the return
+    // address at `slot` (a direct call from native code that came back to the driver instead of to its caller).
+    bool finish_call(uint32_t slot);
     void host(uint32_t token, Signature signature, HostFunction function, std::string name);
     void bind_exception_imports(const Loader& loader);
     Result invoke(uint32_t target, const Signature& signature, const std::vector<uint64_t>& arguments);

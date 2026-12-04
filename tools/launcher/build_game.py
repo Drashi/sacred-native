@@ -43,9 +43,10 @@ INCLUDES = [".", "third_party/recomp-kit/runtime", "third_party/bochs", "third_p
 # Inputs besides the recipe and the player's files that change the module.
 INPUT_FILES = ["tools/lift/generate.py", "tools/lift/recipe.py", "tools/lift/resolution.py",
                "tools/lift/resolution_sites.json", "tools/lift/x87_fast.py", "tools/lift/promote.py",
-               "runtime/sacred/native.c", "runtime/granny/native.c", "runtime/modules/game_module.h",
-               "runtime/modules/resolution_table.h", "third_party/recomp-kit/runtime/x86.h",
-               "third_party/recomp-kit/runtime/seh.h", "third_party/recomp-kit/runtime/intrinsics.h"]
+               "runtime/sacred/native.c", "runtime/sacred/tile_row.c", "runtime/granny/native.c",
+               "runtime/modules/game_module.h", "runtime/modules/resolution_table.h",
+               "third_party/recomp-kit/runtime/x86.h", "third_party/recomp-kit/runtime/seh.h",
+               "third_party/recomp-kit/runtime/intrinsics.h"]
 
 
 def say(*words: object) -> None:
@@ -164,7 +165,7 @@ def main() -> int:
             raise RuntimeError("translation failed:\n" + (result.stderr or result.stdout)[-2000:])
 
         sources = [Path(p) for p in (generated / "sources.cmake").read_text().split('"')[1::2]]
-        sources.append(ROOT / "runtime/sacred/native.c")
+        sources += [ROOT / "runtime/sacred/native.c", ROOT / "runtime/sacred/tile_row.c"]
 
         flags = list(FLAGS)
         if platform.machine() in ("aarch64", "arm64") and supports(cc, "-mno-outline", out):

@@ -185,11 +185,12 @@ else()
     message(STATUS "SACRED_ASSETS not set: asset-dependent tests are not registered")
 endif()
 
-add_library(sacred_control STATIC runtime/process/control.cpp
+add_library(sacred_control STATIC runtime/process/control.cpp runtime/process/native_walk.cpp
     runtime/process/boundary.c third_party/recomp-kit/runtime/seh.cpp)
 if(NOT SACRED_GAME_MODULE)
     # The Sacred.exe stand-ins call generated code: with a game module they are compiled into it.
-    target_sources(sacred_control PRIVATE runtime/sacred/native.c)
+    target_sources(sacred_control PRIVATE runtime/sacred/native.c runtime/sacred/tile_row.c)
+    set_source_files_properties(runtime/sacred/tile_row.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 endif()
 # The runtime arms neither a memory watch nor surface dirty tracking (x86.h recomp_watch, recomp_dirty): guest
 # stores carry no check for them. The host MMU checks the generated code's guest accesses (x86.h RECOMP_MMU_GUEST,
@@ -454,7 +455,7 @@ if(SACRED_BUILD_GAME)
     elseif(SACRED_GAME_MODULE)
         # Same compile contract as the launcher's build (tools/launcher/build_game.py): position independent, only
         # sacred_game_module exported, the runtime's helpers resolved against the executable at load time.
-        add_library(sacred_generated MODULE ${SACRED_GENERATED} runtime/sacred/native.c)
+        add_library(sacred_generated MODULE ${SACRED_GENERATED} runtime/sacred/native.c runtime/sacred/tile_row.c)
         set_target_properties(sacred_generated PROPERTIES OUTPUT_NAME sacred_game C_VISIBILITY_PRESET hidden
             POSITION_INDEPENDENT_CODE ON)
         target_include_directories(sacred_generated PRIVATE

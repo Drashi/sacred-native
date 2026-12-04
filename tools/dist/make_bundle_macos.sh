@@ -154,7 +154,8 @@ bundle_stage "$src" tools/lift/generate.py tools/lift/recipe.py tools/lift/resol
       tools/lift/x87_fast.py tools/lift/promote.py tools/launcher/build_game.py \
       third_party/recomp-kit/tools/game_config.py ':(glob)third_party/recomp-kit/tools/recomp/*.py' \
       ':(glob)third_party/recomp-kit/runtime/*.h' ':(glob)runtime/cpu/*.h' runtime/modules/game_module.h \
-      runtime/modules/resolution_table.h runtime/sacred/native.c runtime/granny/native.c data/entry-targets.json \
+      runtime/modules/resolution_table.h runtime/sacred/native.c runtime/sacred/tile_row.c runtime/granny/native.c \
+      data/entry-targets.json \
       data/entry-cpuid.json third_party/bochs/config.h ':(glob)third_party/bochs/softfloat3e/include/**/*.h'
 bundle_stage_recipe "$recipe" "$src/recipe.json.gz"
 

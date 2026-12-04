@@ -433,16 +433,19 @@ void sacred_native_0041b510(X86* c) {
 /* The ground kept in vertex buffers on the renderer (runtime/ddraw/ground_mesh.cpp, SACRED_GROUND_MESH=0 off): the row
  * walk, the layer pass and the quad batcher's adds and texture changes inside the walk. Each returns to the generated
  * code when the ground mesh does not take the call. */
-int sacred_ground_row(X86* c);
+int sacred_ground_row(X86* c, int (*walk)(X86*));
 int sacred_ground_layers(X86* c);
 int sacred_ground_skip_quad(X86* c, unsigned argument_bytes);
 void region_0062ae4f(X86* c);
 void region_0062d2f0(X86* c);
 void region_006291c5(X86* c);
 void region_00628f7e(X86* c);
-/* 0062ae90 cWorldView::renderTileRow(device, RowPos *, detail), thiscall, ret 0xc */
+/* 0062ae90 cWorldView::renderTileRow(device, RowPos *, detail), thiscall, ret 0xc: the walk is native code
+ * (tile_row.c) unless SACRED_TILE_ROW=0, inside the ground mesh's row work when that takes the call. */
+int sacred_tile_row_walk(X86* c);
+int sacred_tile_row_call(X86* c, int (*walk)(X86*));
 void sacred_native_0062ae90(X86* c) {
-    if (sacred_ground_row(c)) {
+    if (sacred_ground_row(c, sacred_tile_row_walk) || sacred_tile_row_call(c, sacred_tile_row_walk)) {
         return;
     }
 

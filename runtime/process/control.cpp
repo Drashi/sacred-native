@@ -276,7 +276,15 @@ bool Control::direct_calls() {
 }
 
 bool Control::run_call() {
-    const uint32_t slot = cpu.r[R_ESP], address = memory.load32(slot);
+    return finish_call(cpu.r[R_ESP]);
+}
+
+bool Control::finish_call(uint32_t slot) {
+    if (cpu.r[R_ESP] > slot) {
+        throw GuestFault("finish_call: the return address was already taken");
+    }
+
+    const uint32_t address = memory.load32(slot);
     if (drivers_.size() == Memory::page_size / layout::token_stride) {
         throw GuestFault("callback sentinel range exhausted");
     }
@@ -862,6 +870,10 @@ uint64_t sacred_driver_owner(X86*) {
 
 int sacred_transfer_pending() {
     return sacred::active_control().transferring();
+}
+
+int sacred_finish_call(X86* c, uint32_t slot) {
+    return sacred::Control::of(c).finish_call(slot);
 }
 
 void recomp_yield(X86* c) {

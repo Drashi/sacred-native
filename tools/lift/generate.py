@@ -51,7 +51,9 @@ RESOLUTION_SITES: Final = ROOT / "tools/lift/resolution_sites.json"
 NATIVE_CALLS: Final = {0x00640410: "sacred_native_00640410", 0x0041b510: "sacred_native_0041b510",
                         # the ground mesh (runtime/ddraw/ground_mesh.cpp)
                         0x0062ae90: "sacred_native_0062ae90", 0x0062d3c0: "sacred_native_0062d3c0",
-                        0x00629180: "sacred_native_00629180", 0x006292c0: "sacred_native_006292c0"}
+                        0x00629180: "sacred_native_00629180", 0x006292c0: "sacred_native_006292c0",
+                        # the sprite batcher's add (runtime/sacred/native.c, SACRED_SPRITE_ADD)
+                        0x00628d50: "sacred_native_00628d50"}
 # The code a stand-in does the work of where it reads more than its own function's bytes: (address, length) ranges
 # and the FNV-1a of those bytes in that order. With any other bytes the call keeps the region code.
 NATIVE_CODE: Final = {

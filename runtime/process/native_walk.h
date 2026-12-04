@@ -1,5 +1,5 @@
 #pragma once
-// Native code that does the whole work of a guest function (runtime/sacred/tile_row.c), each with its
+// Native code that does the whole work of a guest function (runtime/sacred/tile_row.c, native.c), each with its
 // own run-time switch and a verify mode that compares it with the generated code in a forked process.
 #include <cstdio>
 
@@ -15,7 +15,8 @@ using NativeWalk = int (*)(X86*);
 
 // The functions, by number (sacred_native_call's `id`).
 enum NativeFunction : int {
-    native_tile_row = 0, // 0x62ae90 cWorldView::renderTileRow, SACRED_TILE_ROW
+    native_tile_row = 0,   // 0x62ae90 cWorldView::renderTileRow, SACRED_TILE_ROW
+    native_sprite_add = 1, // 0x628d50 the sprite batcher's quad add, SACRED_SPRITE_ADD
     native_count
 };
 
@@ -35,6 +36,9 @@ extern "C" {
 // call done or left by a pending transfer.
 int sacred_native_call(X86* c, int id, int (*walk)(X86*));
 int sacred_tile_row_call(X86* c, int (*walk)(X86*));
+// The switch of function `id`: 0 off, 1 on, 2 verify (read once). A stand-in called very often runs its native code
+// itself while on and comes through sacred_native_call only to be verified.
+int sacred_native_mode(int id);
 // The native code's path counts, printed after every verify summary of function `id` (one line, no newline).
 void sacred_native_paths(int id, void (*print)(FILE* out));
 }

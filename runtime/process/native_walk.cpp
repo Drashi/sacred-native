@@ -35,7 +35,8 @@ struct Native {
 };
 
 Native g_native[native_count] = {
-    {0x0062ae90u, "SACRED_TILE_ROW"}, // cWorldView::renderTileRow
+    {0x0062ae90u, "SACRED_TILE_ROW"},   // cWorldView::renderTileRow
+    {0x00628d50u, "SACRED_SPRITE_ADD"}, // the sprite batcher's quad add
 };
 
 Native& native_of(int id) {
@@ -428,6 +429,11 @@ extern "C" int sacred_native_call(X86* c, int id, int (*walk)(X86*)) {
 
     sacred::run_native(sacred::Control::of(c), id, walk);
     return 1;
+}
+
+extern "C" int sacred_native_mode(int id) {
+    const sacred::Native& n = sacred::native_of(id);
+    return n.mode == sacred::Mode::off ? 0 : n.mode == sacred::Mode::on ? 1 : 2;
 }
 
 extern "C" int sacred_tile_row_call(X86* c, int (*walk)(X86*)) {

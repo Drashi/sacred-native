@@ -141,12 +141,15 @@ uint32_t DirectDraw::create_surface(uint32_t parent, uint32_t descriptor) {
         }
     }
 
-    // Charged at the guest's pixel size, as a card holds it. The texture manager (cTextureMgr2, 0x13e7838) keeps
-    // its textures under a budget of its own (128 MB) counted the same way; charging its 16-bit textures at the
-    // 4 bytes the renderer stores made the adapter run out first after a minute of running through regions, and
-    // a texture whose CreateSurface fails keeps the surface pointer it had before its eviction.
+    // Charged at the guest's pixel size, as a card holds it, and only for video memory. Managed textures
+    // (DDSCAPS2_TEXTUREMANAGE: every texture of the texture manager, cTextureMgr2 0x13e7838) are paged by Direct3D,
+    // and system memory surfaces (the manager's retry when a video memory texture fails) live in the process: on
+    // Windows neither fails for want of video memory. Charging them let a long session fill the budget with
+    // textures, and the manager's recovery from a failed create (dispose all, create again) then used a released
+    // surface (issue #43). The manager keeps its textures under a budget of its own (128 MB).
+    const bool video = !(caps & 0x800) && !(caps2 & 0x10);
     const uint64_t charged =
-        uint64_t(width) * height * (storage == RenderFormat::Depth16 ? 2 : describe(pixel).bits / 8);
+        video ? uint64_t(width) * height * (storage == RenderFormat::Depth16 ? 2 : describe(pixel).bits / 8) : 0;
     if (charged > 256u * 1024 * 1024 - owner.used) {
         std::fprintf(stderr, "DDRAW_OUT_OF_MEMORY %ux%u used_mb=%u surfaces=%zu\n", width, height, owner.used >> 20,
                      surfaces_.size());

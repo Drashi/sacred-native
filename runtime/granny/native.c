@@ -254,6 +254,29 @@ RECOMP_HOT_INLINE int finite3(double x, double y, double z) {
     return isfinite(x) && isfinite(y) && isfinite(z);
 }
 
+/* NaN reruns. The x87 stores its default NaN (the real indefinite, 0xffc00000 as a float) for every NaN result as
+ * long as every NaN it reads is that one: a quiet NaN operand passes through unchanged and an invalid operation
+ * makes the indefinite. A stand-in that met a NaN can therefore run again in NaN mode, writing the indefinite for
+ * every NaN result, as long as it reads no other NaN and no infinity (`odd`), which it then leaves to the
+ * generated code as before. */
+#define X87_INDEFINITE 0xffc00000u
+RECOMP_HOT_INLINE float rd_checked(uint32_t address, int check, int* odd) {
+    const uint32_t bits = rd32(address);
+    if (check && (bits & 0x7f800000u) == 0x7f800000u && bits != X87_INDEFINITE) {
+        *odd = 1;
+    }
+
+    float value;
+    memcpy(&value, &bits, 4);
+    return value;
+}
+
+/* The float an x87 store of `value` leaves in NaN mode. */
+RECOMP_HOT_INLINE uint32_t x87_bits(double value) {
+    const float f = (float)value;
+    return isnan(f) ? X87_INDEFINITE : float_bits(f);
+}
+
 /* The few writes of a short function, so that it can take them back and leave the call to the generated code. */
 typedef struct {
     uint32_t address[24], before[24];
@@ -293,6 +316,8 @@ RECOMP_HOT_INLINE int leave(X86* c, uint32_t esp, uint32_t address, uint32_t ins
 typedef struct {
     uint32_t frame_low, frame_high;
     int keep, nan;
+    int nan_mode, odd; /* a NaN rerun (see rd_checked): NaN results are stored as the indefinite */
+    uint16_t sw;       /* x87 exception flags the run raises (NaN mode only) */
     unsigned count;
     uint32_t address[64], before[64];
 } Call;
@@ -321,21 +346,31 @@ RECOMP_HOT_INLINE void call_put32(Call* k, uint32_t address, uint32_t value) {
 RECOMP_HOT_INLINE void call_putf(Call* k, uint32_t address, double value) {
     const float f = (float)value;
     if (RECOMP_UNLIKELY(isnan(f))) {
-        k->nan = 1;
+        if (!k->nan_mode) {
+            k->nan = 1;
+            return;
+        }
+
+        call_put32(k, address, X87_INDEFINITE);
         return;
     }
 
     call_put32(k, address, float_bits(f));
 }
 
-/* A float copied through the x87 stack: a NaN would come out quieted. */
+/* A float copied through the x87 stack: a NaN would come out quieted (the indefinite is quiet already). */
 RECOMP_HOT_INLINE void call_copyf(Call* k, uint32_t address, uint32_t bits) {
-    if (RECOMP_UNLIKELY((bits & 0x7fffffffu) > 0x7f800000u)) {
+    if (RECOMP_UNLIKELY((bits & 0x7fffffffu) > 0x7f800000u) && !(k->nan_mode && bits == X87_INDEFINITE)) {
         k->nan = 1;
         return;
     }
 
     call_put32(k, address, bits);
+}
+
+/* A float a stand-in reads through a Call. */
+RECOMP_HOT_INLINE float call_rdf(Call* k, uint32_t address) {
+    return rd_checked(address, k->nan_mode, &k->odd);
 }
 
 static int call_abandon(Call* k) {
@@ -360,8 +395,19 @@ RECOMP_HOT_INLINE uint32_t with_al(uint32_t eax, uint8_t al) {
 typedef struct {
     uint32_t count, source, weights, out, ecx, edx;
     unsigned work;
+    int nan_mode, odd;
 } Skin;
-/* 1 when every vertex is done; 0 at the first vertex whose result is not finite, which is not written. */
+/* A vertex's result: finite, or in NaN mode NaN from what the x87 run would make the indefinite of. */
+RECOMP_HOT_INLINE int skin_result(const Skin* s, double a1, double a2, double a3) {
+    if (RECOMP_LIKELY(finite3(a1, a2, a3))) {
+        return !s->odd;
+    }
+
+    return s->nan_mode && !s->odd && !isinf(a1) && !isinf(a2) && !isinf(a3);
+}
+
+/* 1 when every vertex is done; 0 at the first vertex whose result is not finite (in NaN mode: one the x87 run would
+ * not store the indefinite for), which is not written. */
 static int skin_positions(uint32_t self, Skin* s) {
     if (!s->count) {
         return 1;
@@ -369,30 +415,37 @@ static int skin_positions(uint32_t self, Skin* s) {
 
     const double zero = rdf32(0x1005c250u);
     const uint32_t bones = rd32(self + 0x14);
+    const int check = s->nan_mode;
+    int* odd = &s->odd;
     do {
-        const uint32_t xb = rd32(s->source), yb = rd32(s->source + 4), zb = rd32(s->source + 8);
-        float xf, yf, zf;
-        memcpy(&xf, &xb, 4), memcpy(&yf, &yb, 4), memcpy(&zf, &zb, 4);
-        const double x = xf, y = yf, z = zf;
+        const uint32_t yb = rd32(s->source + 4);
+        const double x = rd_checked(s->source, check, odd), y = rd_checked(s->source + 4, check, odd),
+                     z = rd_checked(s->source + 8, check, odd);
         double a1 = zero, a2 = zero, a3 = zero;
         uint32_t n = rd32(s->weights), at = s->weights + 4, ecx = yb;
         for (uint32_t i = 0; i < n; ++i, at += 8) {
             const uint32_t index = rd32(at);
-            const double w = rdf32(at + 4);
+            const double w = rd_checked(at + 4, check, odd);
             const uint32_t bone = bones + (index * 31u) * 4u;
             ecx = index * 31u;
-            a1 += (x * rdf32(bone + 0x4c) + y * rdf32(bone + 0x50) + z * rdf32(bone + 0x54) + rdf32(bone + 0x70)) * w;
-            a2 += (x * rdf32(bone + 0x58) + y * rdf32(bone + 0x5c) + z * rdf32(bone + 0x60) + rdf32(bone + 0x74)) * w;
-            a3 += (x * rdf32(bone + 0x64) + y * rdf32(bone + 0x68) + z * rdf32(bone + 0x6c) + rdf32(bone + 0x78)) * w;
+            a1 += (x * rd_checked(bone + 0x4c, check, odd) + y * rd_checked(bone + 0x50, check, odd) +
+                   z * rd_checked(bone + 0x54, check, odd) + rd_checked(bone + 0x70, check, odd)) *
+                  w;
+            a2 += (x * rd_checked(bone + 0x58, check, odd) + y * rd_checked(bone + 0x5c, check, odd) +
+                   z * rd_checked(bone + 0x60, check, odd) + rd_checked(bone + 0x74, check, odd)) *
+                  w;
+            a3 += (x * rd_checked(bone + 0x64, check, odd) + y * rd_checked(bone + 0x68, check, odd) +
+                   z * rd_checked(bone + 0x6c, check, odd) + rd_checked(bone + 0x78, check, odd)) *
+                  w;
         }
 
-        if (RECOMP_UNLIKELY(!finite3(a1, a2, a3))) {
+        if (RECOMP_UNLIKELY(!skin_result(s, a1, a2, a3))) {
             return 0;
         }
 
-        putf(s->out, (float)a1);
-        put32(s->out + 8, float_bits((float)a3));
-        putf(s->out + 4, (float)a2);
+        put32(s->out, x87_bits(a1));
+        put32(s->out + 8, x87_bits(a3));
+        put32(s->out + 4, x87_bits(a2));
         s->work += 27 + 44 * n;
         s->ecx = ecx;
         s->weights = at, s->source += 12, s->out += 12;
@@ -403,9 +456,9 @@ static int skin_positions(uint32_t self, Skin* s) {
 
 STAND_IN(0, 1001df00) {
     const uint32_t esp = c->r[R_ESP], self = c->r[R_ECX];
-    Skin s = {rd32(esp + 4), rd32(esp + 8), rd32(esp + 12), rd32(esp + 16), self, 0, 6};
+    Skin s = {rd32(esp + 4), rd32(esp + 8), rd32(esp + 12), rd32(esp + 16), self, 0, 6, 0, 0};
     s.edx = s.weights;
-    if (RECOMP_UNLIKELY(!skin_positions(self, &s))) {
+    if (RECOMP_UNLIKELY(!skin_positions(self, &s)) && (s.nan_mode = 1, !skin_positions(self, &s))) {
         /* The generated code does this vertex and the rest: same call, arguments advanced. */
         put32_scratch(esp + 4, s.count), put32_scratch(esp + 8, s.source);
         put32_scratch(esp + 12, s.weights), put32_scratch(esp + 16, s.out);
@@ -433,31 +486,39 @@ static int skin_normals(uint32_t self, Skin* s) {
 
     const double zero = rdf32(0x1005c250u);
     const uint32_t bones = rd32(self + 0x14);
+    const int check = s->nan_mode;
+    int* odd = &s->odd;
     do {
-        const float xf = rdf32(s->source);
+        const float xf = rd_checked(s->source, check, odd);
         const uint32_t list = rd32(s->weights);
         const uint32_t n = rd32(list);
-        const float yf = rdf32(s->source + 4), zf = rdf32(s->source + 8);
+        const float yf = rd_checked(s->source + 4, check, odd), zf = rd_checked(s->source + 8, check, odd);
         const double x = xf, y = yf, z = zf;
         double a1 = zero, a2 = zero, a3 = zero;
         uint32_t at = list + 4;
         for (uint32_t i = 0; i < n; ++i, at += 8) {
             const uint32_t index = rd32(at);
-            const double w = rdf32(at + 4);
+            const double w = rd_checked(at + 4, check, odd);
             const uint32_t bone = bones + (index * 31u) * 4u + 0x4c;
-            a1 += (y * rdf32(bone + 4) + x * rdf32(bone) + z * rdf32(bone + 8)) * w;
-            a2 += (x * rdf32(bone + 12) + y * rdf32(bone + 16) + z * rdf32(bone + 20)) * w;
-            a3 += (x * rdf32(bone + 24) + y * rdf32(bone + 28) + z * rdf32(bone + 32)) * w;
+            a1 += (y * rd_checked(bone + 4, check, odd) + x * rd_checked(bone, check, odd) +
+                   z * rd_checked(bone + 8, check, odd)) *
+                  w;
+            a2 += (x * rd_checked(bone + 12, check, odd) + y * rd_checked(bone + 16, check, odd) +
+                   z * rd_checked(bone + 20, check, odd)) *
+                  w;
+            a3 += (x * rd_checked(bone + 24, check, odd) + y * rd_checked(bone + 28, check, odd) +
+                   z * rd_checked(bone + 32, check, odd)) *
+                  w;
         }
 
-        if (RECOMP_UNLIKELY(!finite3(a1, a2, a3))) {
+        if (RECOMP_UNLIKELY(!skin_result(s, a1, a2, a3))) {
             return 0;
         }
 
-        s->edx = float_bits((float)a3);
-        putf(s->out, (float)a1);
+        s->edx = x87_bits(a3);
+        put32(s->out, x87_bits(a1));
         put32(s->out + 8, s->edx);
-        putf(s->out + 4, (float)a2);
+        put32(s->out + 4, x87_bits(a2));
         s->work += 30 + 35 * n;
         s->weights += 4, s->source += 12, s->out += 12;
         s->ecx = s->out;
@@ -467,8 +528,8 @@ static int skin_normals(uint32_t self, Skin* s) {
 
 STAND_IN(1, 1001e490) {
     const uint32_t esp = c->r[R_ESP], self = c->r[R_ECX];
-    Skin s = {rd32(esp + 4), rd32(esp + 8), rd32(esp + 12), rd32(esp + 16), self, c->r[R_EDX], 5};
-    if (RECOMP_UNLIKELY(!skin_normals(self, &s))) {
+    Skin s = {rd32(esp + 4), rd32(esp + 8), rd32(esp + 12), rd32(esp + 16), self, c->r[R_EDX], 5, 0, 0};
+    if (RECOMP_UNLIKELY(!skin_normals(self, &s)) && (s.nan_mode = 1, !skin_normals(self, &s))) {
         put32_scratch(esp + 4, s.count), put32_scratch(esp + 8, s.source);
         put32_scratch(esp + 12, s.weights), put32_scratch(esp + 16, s.out);
         charge(c, 0x1001e490u, s.work);
@@ -983,12 +1044,15 @@ static void call_deform(Call* k, uint32_t t, uint32_t m, uint32_t groups, uint32
         dwords += 0xfffffffeu - n;
         from += skip * 12, to += skip * 12;
         for (uint32_t j = 0; j < n; ++j, groups += 4, from += 12, to += 12) {
-            const double x = rdf32(from), y = rdf32(from + 4), z = rdf32(from + 8), w = rdf32(groups);
+            const double x = call_rdf(k, from), y = call_rdf(k, from + 4), z = call_rdf(k, from + 8),
+                         w = call_rdf(k, groups);
             for (uint32_t i = 0; i < 3; ++i) {
                 const uint32_t row = m + 12 * i;
                 call_putf(k, to + 4 * i,
-                          ((((x * rdf32(row) + y * rdf32(row + 4)) + z * rdf32(row + 8)) + rdf32(t + 4 * i)) * w) +
-                              rdf32(to + 4 * i));
+                          ((((x * call_rdf(k, row) + y * call_rdf(k, row + 4)) + z * call_rdf(k, row + 8)) +
+                            call_rdf(k, t + 4 * i)) *
+                           w) +
+                              call_rdf(k, to + 4 * i));
             }
         }
 
@@ -1011,12 +1075,12 @@ static void call_rigid(Call* k, uint32_t self, uint32_t bone, uint32_t count, ui
 
     const uint32_t b = rd32(self + 0x14) + bone * 124, m = b + 0x4c;
     for (; count; --count, from += 12, to += 12) {
-        const double x = rdf32(from), y = rdf32(from + 4), z = rdf32(from + 8);
+        const double x = call_rdf(k, from), y = call_rdf(k, from + 4), z = call_rdf(k, from + 8);
         for (uint32_t i = 0; i < 3; ++i) {
             const uint32_t row = m + 12 * i;
-            double v = (x * rdf32(row) + y * rdf32(row + 4)) + z * rdf32(row + 8);
+            double v = (x * call_rdf(k, row) + y * call_rdf(k, row + 4)) + z * call_rdf(k, row + 8);
             if (translate) {
-                v += rdf32(b + 0x70 + 4 * i);
+                v += call_rdf(k, b + 0x70 + 4 * i);
             }
 
             call_putf(k, to + 4 * i, v);
@@ -1371,36 +1435,19 @@ static int skin_for_mesh_draw(uint32_t esp) {
     return 0;
 }
 
-STAND_IN(12, 1001e660) {
-    const uint32_t esp = c->r[R_ESP], self = c->r[R_ECX];
-    const uint32_t skeleton = rd32(esp + 4), positions = rd32(esp + 8), normals = rd32(esp + 16);
-    const uint32_t n = rd32(self + 0x18);
-    uint8_t do_positions = rd8(esp + 12), do_normals = rd8(esp + 20);
-    const uint8_t normalize = rd8(esp + 24);
-    if (!n) {
-        do_positions = do_normals = 0;
-    }
-
-    if ((do_positions && n > rd32(positions)) || (do_normals && n > rd32(normals))) {
-        return 0;
-    }
-    /* GPU skinning: a rendering deform (the two calls in 10034200) of a mesh the GPU can skin computes only the
-     * bone matrices here; the vertices are skinned in the vertex shader (runtime/ddraw/gpu_skin.cpp). */
-    const uint8_t want_positions = do_positions, want_normals = do_normals;
-    const uint32_t gpu_pos = do_positions ? rd32(positions + 4) : 0, gpu_nrm = do_normals ? rd32(normals + 4) : 0;
-    int gpu = 0;
-    if (granny_skin_hook && do_positions) {
-        const uint32_t back = rd32(esp);
-        const int render = back == 0x100343c0u || back == 0x10034634u, mesh_draw = render && skin_for_mesh_draw(esp);
-        ++granny_skin_calls[render ? (mesh_draw ? 2 : 1) : 0];
-        if (granny_native_mode == GRANNY_NATIVE_ON && mesh_draw && granny_skin_take && granny_skin_take(self, n)) {
-            gpu = 1, do_positions = do_normals = 0;
-        } else if (granny_skin_forget) {
-            granny_skin_forget(gpu_pos);
-        }
-    }
-
-    Call k = {.frame_low = esp - 0x3c, .frame_high = esp};
+/* What 1001e660 is asked for, with the choice of GPU skinning made. */
+typedef struct {
+    uint32_t esp, self, skeleton, positions, normals, n, gpu_pos, gpu_nrm;
+    uint8_t do_positions, do_normals, normalize, want_positions, want_normals, gpu;
+} Deform;
+/* The deform, or with `nan_mode` its NaN rerun (see rd_checked); -1 when it leaves the call to the generated code. */
+static int deform(X86* c, const Deform* d, int nan_mode) {
+    const uint32_t esp = d->esp, self = d->self, skeleton = d->skeleton, positions = d->positions;
+    const uint32_t normals = d->normals, n = d->n, gpu_pos = d->gpu_pos, gpu_nrm = d->gpu_nrm;
+    const uint8_t do_positions = d->do_positions, do_normals = d->do_normals, normalize = d->normalize;
+    const uint8_t want_positions = d->want_positions, want_normals = d->want_normals;
+    const int gpu = d->gpu;
+    Call k = {.frame_low = esp - 0x3c, .frame_high = esp, .nan_mode = nan_mode};
     Regs r = {with_al(skeleton, do_positions), rd32(skeleton), c->r[R_EDX]};
     unsigned work = 40;
     uint32_t pos_from = 0, pos_to = 0, nrm_from = 0, nrm_to = 0;
@@ -1436,23 +1483,28 @@ STAND_IN(12, 1001e660) {
         for (uint32_t i = 0; i < 3; ++i) {
             const uint32_t row = world + 12 * i, to = m + 12 * i;
             call_putf(&k, to,
-                      ((double)rdf32(local + 24) * rdf32(row + 8) + (double)rdf32(row + 4) * rdf32(local + 12)) +
-                          (double)rdf32(row) * rdf32(local));
+                      ((double)call_rdf(&k, local + 24) * call_rdf(&k, row + 8) +
+                       (double)call_rdf(&k, row + 4) * call_rdf(&k, local + 12)) +
+                          (double)call_rdf(&k, row) * call_rdf(&k, local));
             call_putf(&k, to + 4,
-                      ((double)rdf32(local + 28) * rdf32(row + 8) + (double)rdf32(row) * rdf32(local + 4)) +
-                          (double)rdf32(row + 4) * rdf32(local + 16));
+                      ((double)call_rdf(&k, local + 28) * call_rdf(&k, row + 8) +
+                       (double)call_rdf(&k, row) * call_rdf(&k, local + 4)) +
+                          (double)call_rdf(&k, row + 4) * call_rdf(&k, local + 16));
             call_putf(&k, to + 8,
-                      ((double)rdf32(row + 4) * rdf32(local + 20) + (double)rdf32(local + 32) * rdf32(row + 8)) +
-                          (double)rdf32(row) * rdf32(local + 8));
+                      ((double)call_rdf(&k, row + 4) * call_rdf(&k, local + 20) +
+                       (double)call_rdf(&k, local + 32) * call_rdf(&k, row + 8)) +
+                          (double)call_rdf(&k, row) * call_rdf(&k, local + 8));
         }
 
-        const double x = rdf32(bone + 0x14), y = rdf32(bone + 0x18), z = rdf32(bone + 0x1c);
+        const double x = call_rdf(&k, bone + 0x14), y = call_rdf(&k, bone + 0x18), z = call_rdf(&k, bone + 0x1c);
         for (uint32_t i = 0; i < 3; ++i) {
-            call_putf(&k, t + 4 * i, (z * rdf32(m + 12 * i + 8) + y * rdf32(m + 12 * i + 4)) + x * rdf32(m + 12 * i));
+            call_putf(&k, t + 4 * i,
+                      (z * call_rdf(&k, m + 12 * i + 8) + y * call_rdf(&k, m + 12 * i + 4)) +
+                          x * call_rdf(&k, m + 12 * i));
         }
 
         for (uint32_t i = 0; i < 3; ++i) {
-            call_putf(&k, t + 4 * i, (double)rdf32(record + 0xfc + 4 * i) + rdf32(t + 4 * i));
+            call_putf(&k, t + 4 * i, (double)call_rdf(&k, record + 0xfc + 4 * i) + call_rdf(&k, t + 4 * i));
         }
 
         r.eax = t, r.ecx = bone + 0x7c, r.edx = record + 0xec;
@@ -1484,7 +1536,7 @@ STAND_IN(12, 1001e660) {
             r.eax = pos_from, r.ecx = self;
             call_rigid(&k, self, 0, rd32(self + 0x18), pos_from, pos_to, 1, &r, &work);
         } else if ((r.eax = rd32(self + 0x50)) != 0) {
-            Skin s = {skinned, pos_from, rd32(self + 0x54), pos_to, self, rd32(self + 0x54), 0};
+            Skin s = {skinned, pos_from, rd32(self + 0x54), pos_to, self, rd32(self + 0x54), 0, nan_mode, 0};
             if (RECOMP_UNLIKELY(!skin_positions(self, &s))) {
                 return call_abandon(&k);
             }
@@ -1519,7 +1571,7 @@ STAND_IN(12, 1001e660) {
             r.eax = rd32(self + 0x20), r.ecx = self, r.edx = nrm_from;
             call_rigid(&k, self, 0, r.eax, nrm_from, nrm_to, 0, &r, &work);
         } else if ((r.eax = rd32(self + 0x60)) != 0) {
-            Skin s = {rd32(self + 0x20), nrm_from, rd32(self + 0x64), nrm_to, self, rd32(self + 0x64), 0};
+            Skin s = {rd32(self + 0x20), nrm_from, rd32(self + 0x64), nrm_to, self, rd32(self + 0x64), 0, nan_mode, 0};
             if (RECOMP_UNLIKELY(!skin_normals(self, &s))) {
                 return call_abandon(&k);
             }
@@ -1533,10 +1585,15 @@ STAND_IN(12, 1001e660) {
             const double one = rdf32(0x1005c0fcu);
             r.eax = rd32(normals + 4);
             for (r.ecx = n; r.ecx; --r.ecx, r.eax += 12) {
-                const double x = rdf32(r.eax), y = rdf32(r.eax + 4), z = rdf32(r.eax + 8);
-                const double inverse = one / sqrt((y * y + x * x) + z * z);
+                const double x = call_rdf(&k, r.eax), y = call_rdf(&k, r.eax + 4), z = call_rdf(&k, r.eax + 8);
+                const double square = (y * y + x * x) + z * z;
+                if (square == 0) {
+                    k.sw |= 0x5; /* 1 / 0 (ZE), then infinity * 0 (IE): the indefinite */
+                }
+
+                const double inverse = one / sqrt(square);
                 for (uint32_t i = 0; i < 3; ++i) {
-                    call_putf(&k, r.eax + 4 * i, inverse * rdf32(r.eax + 4 * i));
+                    call_putf(&k, r.eax + 4 * i, inverse * call_rdf(&k, r.eax + 4 * i));
                 }
 
                 work += 26;
@@ -1544,11 +1601,7 @@ STAND_IN(12, 1001e660) {
         }
     }
 
-    if (RECOMP_UNLIKELY(k.nan)) {
-        if (gpu && granny_skin_forget) {
-            granny_skin_forget(gpu_pos);
-        }
-
+    if (RECOMP_UNLIKELY(k.nan || k.odd)) {
         return call_abandon(&k);
     }
 
@@ -1562,6 +1615,7 @@ STAND_IN(12, 1001e660) {
         skin_notify(self, pos_to, nrm_to, do_normals, normalize, 0);
     }
 
+    c->fpu_sw |= k.sw;
     c->r[R_EAX] = r.eax;
     c->r[R_ECX] = r.ecx;
     c->r[R_EDX] = r.edx;
@@ -1569,6 +1623,50 @@ STAND_IN(12, 1001e660) {
     c->r[R_ESP] = esp + 4 + 24;
     charge(c, 0x1001e660u, work);
     return 1;
+}
+
+STAND_IN(12, 1001e660) {
+    const uint32_t esp = c->r[R_ESP], self = c->r[R_ECX];
+    const uint32_t skeleton = rd32(esp + 4), positions = rd32(esp + 8), normals = rd32(esp + 16);
+    const uint32_t n = rd32(self + 0x18);
+    uint8_t do_positions = rd8(esp + 12), do_normals = rd8(esp + 20);
+    const uint8_t normalize = rd8(esp + 24);
+    if (!n) {
+        do_positions = do_normals = 0;
+    }
+
+    if ((do_positions && n > rd32(positions)) || (do_normals && n > rd32(normals))) {
+        return 0;
+    }
+    /* GPU skinning: a rendering deform (the two calls in 10034200) of a mesh the GPU can skin computes only the
+     * bone matrices here; the vertices are skinned in the vertex shader (runtime/ddraw/gpu_skin.cpp). */
+    const uint8_t want_positions = do_positions, want_normals = do_normals;
+    const uint32_t gpu_pos = do_positions ? rd32(positions + 4) : 0, gpu_nrm = do_normals ? rd32(normals + 4) : 0;
+    int gpu = 0;
+    if (granny_skin_hook && do_positions) {
+        const uint32_t back = rd32(esp);
+        const int render = back == 0x100343c0u || back == 0x10034634u, mesh_draw = render && skin_for_mesh_draw(esp);
+        ++granny_skin_calls[render ? (mesh_draw ? 2 : 1) : 0];
+        if (granny_native_mode == GRANNY_NATIVE_ON && mesh_draw && granny_skin_take && granny_skin_take(self, n)) {
+            gpu = 1, do_positions = do_normals = 0;
+        } else if (granny_skin_forget) {
+            granny_skin_forget(gpu_pos);
+        }
+    }
+
+    const Deform d = {esp,          self,       skeleton,  positions,      normals,      n,           gpu_pos, gpu_nrm,
+                      do_positions, do_normals, normalize, want_positions, want_normals, (uint8_t)gpu};
+    /* A NaN in the skeleton (a chest whose saved animation speed is absurd) or a zero normal: run again in NaN mode
+     * instead of leaving the whole deform to the generated code. */
+    int done = deform(c, &d, 0);
+    if (RECOMP_UNLIKELY(done < 0)) {
+        done = deform(c, &d, 1);
+        if (done < 0 && gpu && granny_skin_forget) {
+            granny_skin_forget(gpu_pos);
+        }
+    }
+
+    return done;
 }
 
 /* ------------------------------------------------------------------------------------------- sampling a curve

@@ -58,6 +58,15 @@ guest address to its region and block.
   guest context, stack and TEB, and anything outside the cases the argument covers runs the original loop.
   `SACRED_GRANNY_THREADS=verify:N` forks the process before every 64th update, runs the original loop in the child
   and compares all guest memory and the registers afterwards.
+- **Native tile row walk.** `cWorldView::renderTileRow` (0x62ae90) is native C (`runtime/sacred/tile_row.c`): the
+  walk and its hot helpers (record cache hits, object lookups, `_ftol`) run natively, the rest of its callees as
+  guest code. `SACRED_TILE_ROW=0` runs the generated code instead; `SACRED_TILE_ROW=verify[:N]` forks before every
+  Nth row, runs the generated code in the child and compares registers, flags, the x87 status and all guest memory
+  outside the dead stack (`runtime/process/native_walk.cpp`). A verify run prints how often each branch of the walk
+  ran (`SACRED_TILE_ROW_PATHS`).
+- **Native sprite add.** The sprite batcher's add (0x628d50), which drawObjects2 calls for every sprite, is a stand-in
+  in `runtime/sacred/native.c`: the screen cull and the copy of the quad into the batch, the flush through the device
+  left to the generated code. `SACRED_SPRITE_ADD=0` and `verify[:N]` work as for the tile walk.
 - **Resolution hooks.** `tools/lift/resolution.py` and `resolution_sites.json` patch the places where the game
   hard-codes 1024x768, for the optional HD mode.
 

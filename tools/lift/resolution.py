@@ -813,6 +813,8 @@ def emit_c(table: Table, base: int) -> str:
         return f"case {index}u: return (uint64_t){expr.c()};"
 
     rows, cases = [], []
+    # Each code site's cell, for native code that does the work of a function with code sites.
+    sites = sorted((address, table.cell_of[(site.kind, site.expr.text)]) for address, site in table.code.items())
     switches = sorted({(name, table.cell_of[("slot", "option " + name)])
                        for name in {o.setting for o in table.options.values()} |
                        {w.setting for w in table.option_writes}})
@@ -848,6 +850,10 @@ def emit_c(table: Table, base: int) -> str:
         "};",
         "const struct ResolutionWrite resolution_writes[] = {",
         *(rows or ["    {0u, 0u, 0u, 0u}"]),
+        "};",
+        f"const unsigned resolution_site_count = {len(sites)}u;",
+        "const struct ResolutionSite resolution_sites[] = {",
+        *([f"    {{0x{address:08x}u, 0x{cell:08x}u}}," for address, cell in sites] or ["    {0u, 0u}"]),
         "};",
         "uint64_t resolution_value(unsigned index, int32_t w, int32_t h, int32_t hd, int32_t f) {",
         f"    const int32_t d = h < {DEFAULT_H} || (int64_t)w * {DEFAULT_H} <= (int64_t)h * {DEFAULT_W} ? 0 :",

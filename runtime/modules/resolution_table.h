@@ -15,6 +15,14 @@ extern const unsigned resolution_write_count;
 /* Guest word raised by hooks while a screen designed for 1024x768 draws (0: the table has none); see resolution.h. */
 extern const uint32_t resolution_inset_address;
 extern const struct ResolutionWrite resolution_writes[];
+/* The cell of every code site, by instruction address: native code that does the work of a function with code sites
+ * (runtime/sacred/tile_row.c) reads the same cells as the generated code. In the game module only. */
+struct ResolutionSite {
+    uint32_t address;
+    uint32_t cell;
+};
+extern const unsigned resolution_site_count;
+extern const struct ResolutionSite resolution_sites[];
 /* Settings.cfg switches (tools/lift/resolution.py options): the guest word the generated code tests, 1 = on. */
 struct ResolutionOption {
     const char* setting;

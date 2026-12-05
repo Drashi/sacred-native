@@ -5,6 +5,7 @@
  * these. SACRED_EXE_NATIVE=verify runs the generated code after each stand-in and stops on any difference. */
 #include "x86.h"
 #include "seh.h"
+#include "runtime/modules/resolution_table.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -433,16 +434,19 @@ void sacred_native_0041b510(X86* c) {
 /* The ground kept in vertex buffers on the renderer (runtime/ddraw/ground_mesh.cpp, SACRED_GROUND_MESH=0 off): the row
  * walk, the layer pass and the quad batcher's adds and texture changes inside the walk. Each returns to the generated
  * code when the ground mesh does not take the call. */
-int sacred_ground_row(X86* c);
+int sacred_ground_row(X86* c, int (*walk)(X86*));
 int sacred_ground_layers(X86* c);
 int sacred_ground_skip_quad(X86* c, unsigned argument_bytes);
 void region_0062ae4f(X86* c);
 void region_0062d2f0(X86* c);
 void region_006291c5(X86* c);
 void region_00628f7e(X86* c);
-/* 0062ae90 cWorldView::renderTileRow(device, RowPos *, detail), thiscall, ret 0xc */
+/* 0062ae90 cWorldView::renderTileRow(device, RowPos *, detail), thiscall, ret 0xc: the walk is native code
+ * (tile_row.c) unless SACRED_TILE_ROW=0, inside the ground mesh's row work when that takes the call. */
+int sacred_tile_row_walk(X86* c);
+int sacred_tile_row_call(X86* c, int (*walk)(X86*));
 void sacred_native_0062ae90(X86* c) {
-    if (sacred_ground_row(c)) {
+    if (sacred_ground_row(c, sacred_tile_row_walk) || sacred_tile_row_call(c, sacred_tile_row_walk)) {
         return;
     }
 
@@ -478,6 +482,297 @@ void sacred_native_006292c0(X86* c) {
 
     c->eip = 0x006292c0u;
     region_006291c5(c);
+}
+
+/* 00628d50 the sprite batcher's add(device, const vertex[4]), thiscall, ret 8: a screen quad of four 32-byte
+ * vertices (x, y floats at +0, +4) is culled against the screen and, when any of it may show, copied to the batch
+ * with its six indices. drawObjects2 adds every sprite through it. The stand-in does that work; the call is the
+ * generated code's when the batch is full enough to be drawn first ([this+0x4fb4] > 0x252: the flush through the
+ * device), when the quad would not fit the vertex or index arrays, when the x87 state is not the in-game one (a
+ * pending exception, the two registers the function pushes not empty) or when a value it compares is not a zero or
+ * normal single (a NaN, an infinity or a denormal would raise an exception). Its x87 compares are exact on doubles:
+ * those values are singles. The function's frame: ECX, EBX, ESI, EDI pushed at entry - 4 .. - 0x10; the running
+ * minimum x in the first argument's slot, the maximum y in the second's, the minimum y in ECX's slot (POP ECX takes it
+ * back), the maximum x on the x87 stack. SACRED_SPRITE_ADD=0 runs the generated code, verify[:N] compares the two
+ * (runtime/process/native_walk.cpp). */
+void region_00628d07(X86* c);
+int sacred_native_call(X86* c, int id, int (*walk)(X86*));
+int sacred_native_mode(int id);
+void sacred_native_paths(int id, void (*print)(FILE* out));
+enum { native_sprite_add = 1 }; /* runtime/process/native_walk.h */
+
+#define SPRITE_ADD_PATHS(X)                                                                                            \
+    X(entered), X(added), X(off_right_of_0), X(off_left_of_w), X(off_below_0), X(off_above_h), X(declined_full),       \
+        X(declined_fit), X(declined_x87), X(declined_value)
+#define SPRITE_ADD_ENUM(name) sprite_##name
+#define SPRITE_ADD_NAME(name) #name
+enum { SPRITE_ADD_PATHS(SPRITE_ADD_ENUM), sprite_path_count };
+static const char* const sprite_path_names[] = {SPRITE_ADD_PATHS(SPRITE_ADD_NAME)};
+static unsigned long sprite_paths[sprite_path_count];
+static void sprite_print_paths(FILE* out) {
+    for (int i = 0; i < sprite_path_count; ++i) {
+        fprintf(out, "%s%s=%lu", i ? " " : "", sprite_path_names[i], sprite_paths[i]);
+    }
+}
+
+/* The function's bytes (the generated code is pinned to them) and its two resolution cells: W at 00628e85, H at
+ * 00628eaf. */
+#define SPRITE_ADD_FNV 0x8de5ff1du
+static uint32_t sprite_cell_w, sprite_cell_h;
+static int sprite_ready = -1;
+static int sprite_prepare(void) {
+    uint32_t h = 0x811c9dc5u;
+    for (uint32_t a = 0x00628d50u; a < 0x00628f85u; ++a) {
+        h = (h ^ rd8(a)) * 0x01000193u;
+    }
+
+    if (SPRITE_ADD_FNV && h != SPRITE_ADD_FNV) {
+        fprintf(stderr, "SACRED_SPRITE_ADD the code differs from the pinned one (%08x): off\n", h);
+        return 0;
+    }
+
+    if (!SPRITE_ADD_FNV) {
+        fprintf(stderr, "SACRED_SPRITE_ADD pinned code fnv %08x\n", h);
+    }
+
+    for (unsigned i = 0; i < resolution_site_count; ++i) {
+        if (resolution_sites[i].address == 0x00628e85u) {
+            sprite_cell_w = resolution_sites[i].cell;
+        } else if (resolution_sites[i].address == 0x00628eafu) {
+            sprite_cell_h = resolution_sites[i].cell;
+        }
+    }
+
+    if (!sprite_cell_w || !sprite_cell_h) {
+        fprintf(stderr, "SACRED_SPRITE_ADD no resolution cells: off\n");
+        return 0;
+    }
+
+    sacred_native_paths(native_sprite_add, sprite_print_paths);
+    return 1;
+}
+
+/* FCOMP/FCOM on singles: C3 equal, C0 less (C2 0: nothing is unordered here), C1 cleared. */
+RECOMP_HOT_INLINE uint16_t sprite_compare(uint16_t sw, double a, double b) {
+    return (uint16_t)((sw & ~0x4700u) | (a == b ? 0x4000u : 0u) | (a < b ? 0x100u : 0u));
+}
+
+/* Whether the stand-in leaves the call to the generated code (it checks this before it changes anything); verify
+ * mode compares only the calls it takes: the flush path draws through the renderer, which a forked child cannot. */
+static int sprite_declines(const X86* c) {
+    const uint32_t entry = c->r[R_ESP], self = c->r[R_ECX];
+    const uint32_t indices = rd32(self + 0x4fb4u), vertices = rd32(self + 0x4fb0u), quad = rd32(entry + 8);
+    if (indices > 0x252u) { /* the flush path, or (with no vertices) indices that may run into the counters */
+        return sprite_declined_full;
+    }
+
+    const uint32_t to = self + (vertices << 5);
+    if (vertices > 0x254u || c->eflags_df || (quad < to + 0x80u && to < quad + 0x80u)) {
+        return sprite_declined_fit;
+    }
+
+    const unsigned top = c->fpu_top;
+    if (RECOMP_UNLIKELY((c->fpu_cw & 0xf3fu) != 0x23fu || c->fpu_pending || ftag_of(c, (top - 1u) & 7u) != FTAG_EMPTY ||
+                        ftag_of(c, (top - 2u) & 7u) != FTAG_EMPTY)) {
+        return sprite_declined_x87;
+    }
+
+    int ok = x87f_ok_f32(rd32(0x00890668u)) & x87f_ok_f32(rd32(sprite_cell_w)) & x87f_ok_f32(rd32(sprite_cell_h));
+    for (uint32_t i = 0; i < 4; ++i) {
+        ok &= x87f_ok_f32(rd32(quad + 32u * i)) & x87f_ok_f32(rd32(quad + 32u * i + 4u));
+    }
+
+    return ok ? 0 : sprite_declined_value;
+}
+
+static int sprite_add_628d50(X86* c) {
+    ++sprite_paths[sprite_entered];
+    const int declined = sprite_declines(c);
+    if (declined) {
+        ++sprite_paths[declined];
+        return 0;
+    }
+
+    const uint32_t entry = c->r[R_ESP], self = c->r[R_ECX];
+    const uint32_t indices = rd32(self + 0x4fb4u), vertices = rd32(self + 0x4fb0u), quad = rd32(entry + 8);
+    const uint32_t to = self + (vertices << 5);
+    const unsigned top = c->fpu_top, s1 = (top - 1u) & 7u, s2 = (top - 2u) & 7u;
+    uint32_t xs[4], ys[4];
+    for (uint32_t i = 0; i < 4; ++i) {
+        xs[i] = rd32(quad + 32u * i);
+        ys[i] = rd32(quad + 32u * i + 4u);
+    }
+
+    const uint32_t zero = rd32(0x00890668u), w = rd32(sprite_cell_w), h = rd32(sprite_cell_h);
+    /* The bounds, as the loop over vertices 1..3 finds them (the else branches matter: a vertex that lowers the
+     * minimum is not compared with the maximum). EAX's low word is the status word of each FNSTSW. */
+    uint16_t sw = c->fpu_sw;
+    const uint32_t loop_ax_top = ((top - 1u) & 7u) << 11, ax_top = (top & 7u) << 11;
+    uint32_t min_x = xs[0], max_x = xs[0], min_y = ys[0], max_y = ys[0], eax = ys[0];
+    unsigned work = 7 + 10 + 3 * 3;
+#define SPRITE_FNSTSW(t) (eax = (eax & 0xffff0000u) | (uint32_t)(uint16_t)((sw & ~0x3800u) | (t)))
+    for (int i = 1; i < 4; ++i) {
+        const double x = x87f_f32(xs[i]), y = x87f_f32(ys[i]);
+        sw = sprite_compare(sw, x, x87f_f32(min_x));
+        SPRITE_FNSTSW(loop_ax_top);
+        work += 5;
+        if (sw & 0x100u) {
+            min_x = xs[i];
+            eax = xs[i];
+            work += 3;
+        } else {
+            sw = sprite_compare(sw, x87f_f32(max_x), x);
+            SPRITE_FNSTSW(loop_ax_top);
+            work += 4;
+            if (sw & 0x100u) {
+                max_x = xs[i];
+                work += 2;
+            }
+        }
+
+        sw = sprite_compare(sw, y, x87f_f32(min_y));
+        SPRITE_FNSTSW(loop_ax_top);
+        work += 5;
+        if (sw & 0x100u) {
+            min_y = ys[i];
+            eax = ys[i];
+            work += 3;
+        } else {
+            sw = sprite_compare(sw, y, x87f_f32(max_y));
+            SPRITE_FNSTSW(loop_ax_top);
+            work += 5;
+            if (!(sw & 0x4100u)) {
+                max_y = ys[i];
+                eax = ys[i];
+                work += 2;
+            }
+        }
+    }
+
+    /* The culls: each a compare, FNSTSW and TEST AH; the first off-screen one leaves for the epilogue. The slot below
+     * the stack top keeps the maximum x the first one pops, then each value loaded and popped after it. */
+    double st1 = x87f_f32(max_x);
+    uint32_t last_ip = 0x00628e70u, last_dp = 0x00890668u, test;
+    int path;
+    sw = sprite_compare(sw, st1, x87f_f32(zero));
+    SPRITE_FNSTSW(ax_top);
+    test = (eax >> 8) & 0x41u;
+    work += 4;
+    if (test) {
+        path = sprite_off_right_of_0;
+    } else {
+        st1 = x87f_f32(min_x);
+        sw = sprite_compare(sw, st1, x87f_f32(w));
+        SPRITE_FNSTSW(ax_top);
+        test = (eax >> 8) & 1u;
+        last_ip = 0x00628e85u, last_dp = sprite_cell_w;
+        work += 5;
+        if (!test) {
+            path = sprite_off_left_of_w;
+        } else {
+            st1 = x87f_f32(max_y);
+            sw = sprite_compare(sw, st1, x87f_f32(zero));
+            SPRITE_FNSTSW(ax_top);
+            test = (eax >> 8) & 0x41u;
+            last_ip = 0x00628e9au, last_dp = 0x00890668u;
+            work += 5;
+            if (test) {
+                path = sprite_off_below_0;
+            } else {
+                st1 = x87f_f32(min_y);
+                sw = sprite_compare(sw, st1, x87f_f32(h));
+                SPRITE_FNSTSW(ax_top);
+                test = (eax >> 8) & 1u;
+                last_ip = 0x00628eafu, last_dp = sprite_cell_h;
+                work += 5;
+                path = test ? sprite_added : sprite_off_above_h;
+            }
+        }
+    }
+#undef SPRITE_FNSTSW
+
+    /* Everything is decided: memory, then the state the epilogue leaves. */
+    wr32(entry - 4u, min_y);
+    wr32(entry - 8u, c->r[R_EBX]);
+    wr32(entry - 0xcu, c->r[R_ESI]);
+    wr32(entry - 0x10u, c->r[R_EDI]);
+    wr32(entry + 4u, min_x);
+    wr32(entry + 8u, max_y);
+    if (path == sprite_added) {
+        for (uint32_t i = 0; i < 0x80u; i += 4) {
+            wr32(to + i, rd32(quad + i));
+        }
+
+        const uint32_t at = self + indices * 2u + 0x4b00u, v = vertices;
+        wr16(at, (uint16_t)v);
+        wr16(at + 2u, (uint16_t)(v + 1u));
+        wr16(at + 4u, (uint16_t)(v + 2u));
+        wr16(at + 6u, (uint16_t)(v + 2u));
+        wr16(at + 8u, (uint16_t)(v + 1u));
+        wr16(at + 0xau, (uint16_t)(v + 3u));
+        wr32(self + 0x4fb4u, indices + 6u);
+        wr32(self + 0x4fb0u, vertices + 4u);
+        c->r[R_EAX] = vertices + 4u;
+        c->r[R_EDX] = (indices & 0xffff0000u) | ((vertices + 3u) & 0xffffu);
+        flags_add(c, vertices, 4u);
+        work += 34;
+    } else {
+        c->r[R_EAX] = eax;
+        c->r[R_EDX] = 0;
+        c->eflags_cf = 0;
+        c->eflags_of = 0;
+        c->eflags_zf = test == 0;
+        c->eflags_sf = 0;
+        c->eflags_pf = parity8(test);
+        c->eflags_af = 0; /* the loop's last DEC EDX (1 -> 0) */
+    }
+
+    ++sprite_paths[path];
+    c->r[R_ECX] = min_y;
+    c->st[s1] = x87f_ext(st1);
+    c->st[s2] = x87f_ext(x87f_f32(ys[3]));
+    c->fpu_sw = sw;
+    c->fpu_ip = last_ip;
+    c->fpu_opcode = 0x1d;
+    c->fpu_cs = c->cs;
+    c->fpu_dp = last_dp;
+    c->fpu_ds = c->ds;
+    c->eip = rd32(entry);
+    c->r[R_ESP] = entry + 12u;
+    c->source_pc = 0x00628f82u;
+    recomp_tick(c, work + 5);
+    return 1;
+}
+
+void sacred_native_00628d50(X86* c) {
+    static int mode = -1;
+    if (RECOMP_UNLIKELY(mode < 0)) {
+        mode = sacred_native_mode(native_sprite_add);
+    }
+
+    if (mode) {
+        if (RECOMP_UNLIKELY(sprite_ready < 0)) {
+            sprite_ready = sprite_prepare();
+        }
+
+        if (sprite_ready) {
+            if (RECOMP_UNLIKELY(mode == 2)) {
+                const int declined = sprite_declines(c);
+                if (!declined) {
+                    sacred_native_call(c, native_sprite_add, sprite_add_628d50);
+                    return;
+                }
+
+                ++sprite_paths[sprite_entered];
+                ++sprite_paths[declined];
+            } else if (sprite_add_628d50(c)) {
+                return;
+            }
+        }
+    }
+
+    c->eip = 0x00628d50u;
+    region_00628d07(c);
 }
 
 /* The least recently used entry of a render record cache (0x635e50: stamp +0x54, 0x635fe0: stamp +0x10 records,

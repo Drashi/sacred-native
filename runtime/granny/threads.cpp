@@ -42,6 +42,9 @@
 //             an entry that points into no such model joins the controls that write the same record or one that
 //             overlaps it; an entry whose record overlaps a known bone array otherwise sends the frame to the
 //             original loop.
+//             A control inactive at t0 is only tested: its model, binding and track map are neither read nor
+//             written, so it forms a group of its own and the plan does not look at them either (they may point into
+//             freed memory).
 //             Destroying a control (the loop's tail) frees memory and unlinks list nodes; it is never done in
 //             parallel: every control that frees itself must stay active at t1 (by the fields FUN_100013a0 reads:
 //             [+8], [+0x18], [+0x20], [+0x28] and the class's length field), else the frame runs the original loop.
@@ -595,8 +598,10 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
     p.scene = k.cpu.r[R_ECX];
     p.t0lo = rd32(m, esp + 4), p.t0hi = rd32(m, esp + 8);
     p.t1lo = rd32(m, p.scene + 8), p.t1hi = rd32(m, p.scene + 12);
-    double t1;
+    double t0, t1;
+    const uint64_t t0bits = uint64_t(p.t0lo) | uint64_t(p.t0hi) << 32;
     const uint64_t t1bits = uint64_t(p.t1lo) | uint64_t(p.t1hi) << 32;
+    std::memcpy(&t0, &t0bits, 8);
     std::memcpy(&t1, &t1bits, 8);
     // The original's frame: PUSH EBP, AND ESP,-8, SUB ESP,0xc, PUSH EBX/ESI/EDI.
     p.main_esp = ((esp - 4) & ~7u) - 0xc - 0xc;
@@ -619,12 +624,14 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
         }
     }
 
-    // And the models of the controls, which the scene need not list.
+    // And the models of the controls, which the scene need not list (not of those inactive at t0, see below).
     for (uint32_t node = rd32(m, head), n = 0; node != head && n < 100000; node = rd32(m, node), ++n) {
         const uint32_t control = rd32(m, node + 8) & ~3u, vtable = rd32(m, control);
-        const uint32_t model = vtable == vtable_animation ? rd32(m, control + 0x68)
-                               : vtable == vtable_pose    ? rd32(m, control + 0x70)
-                                                          : 0;
+        const bool owns_model =
+            (vtable == vtable_animation || vtable == vtable_pose) && predicted_active(m, control, vtable, t0) != 0;
+        const uint32_t model = !owns_model                  ? 0
+                               : vtable == vtable_animation ? rd32(m, control + 0x68)
+                                                            : rd32(m, control + 0x70);
         const uint32_t count = model ? rd32(m, model + 0x10) : 0;
         if (count && count < 4096) {
             const uint32_t bones = rd32(m, model + 0x18);
@@ -664,7 +671,11 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
 
         controls.push_back(control);
         keys.push_back(control);
-        if (vtable == vtable_animation) {
+        if (predicted_active(m, control, vtable, t0) == 0) {
+            // The loop only tests it (FUN_100013a0 reads its own fields): its model, binding and track map are not
+            // touched, and may be stale (a disabled control whose model was freed and its memory reused).
+            costs.push_back(1);
+        } else if (vtable == vtable_animation) {
             // FUN_1001aa90: the root bone [model+0xc] of the model's own array (FUN_10007da0), then tracks 1.. of the
             // binding's track list ([[binding+4] & ~3], count at +0x1c) through the map [control+0x78]
             // (FUN_1001b270).

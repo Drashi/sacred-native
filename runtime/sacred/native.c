@@ -933,3 +933,23 @@ uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class) {
 
     return list[quest_rune_random() % count];
 }
+
+/* Saved animation parameters (FIX_BUGS bit 1, tools/lift/generate.py NATIVE_STEPS[0x4500da]): cObject3D_serialize
+ * has read the speed, loop count and clock it saved (doubles at [ESP + 0x10], [ESP + 0x18], [ESP + 0x28]) and is
+ * about to pass speed and loops to the sequence's attach. A save of the original holds, for every object whose
+ * control it could not read, one stale stack value three times (0, or anything up to 3.3e7), and objects loaded with
+ * such a speed save it again multiplied by the game speed. A live control's speed is a small multiple of the game
+ * speed (1.25 to 2.6 in the saves checked; it grows by 1.25 at each load, so 1000 is some thirty loads away) and its
+ * loop count 1 or the attach's clamp of 10000. Values outside that, or three equal values, become what the attach of
+ * a new object gets: speed 1 and one loop. */
+void sacred_animation_load(uint32_t esp) {
+    const uint64_t speed_bits = rd64(esp + 0x10), loops_bits = rd64(esp + 0x18), clock_bits = rd64(esp + 0x28);
+    double speed, loops;
+    memcpy(&speed, &speed_bits, 8);
+    memcpy(&loops, &loops_bits, 8);
+    const int stale = speed_bits == loops_bits && loops_bits == clock_bits;
+    if (stale || !(speed > 0 && speed <= 1000) || !(loops >= 0 && loops <= 10000)) {
+        wr64(esp + 0x10, 0x3ff0000000000000ull);
+        wr64(esp + 0x18, 0x3ff0000000000000ull);
+    }
+}

@@ -309,6 +309,31 @@ static void qualify(const std::string& assets, WindowHost& host) {
     memory.store32(scratch + 1024, 380);
     CHECK(method(dd, 11, {scratch + 1024, 0}) == 0);
     CHECK(memory.load32(scratch + 1088) == 256u * 1024 * 1024 - 128);
+    { // Managed textures (the texture manager's: TEXTURE|VIDEOMEMORY with TEXTUREMANAGE) and system memory
+        // surfaces (its fallback) do not take video memory, so they never fail for want of it.
+        for (auto [caps, caps2] : {std::pair{0x5000u, 0x10u}, std::pair{0x840u, 0u}}) {
+            for (unsigned i = 0; i < 31; ++i) {
+                memory.store32(scratch + 512 + i * 4, 0);
+            }
+
+            memory.store32(scratch + 512, 124);
+            memory.store32(scratch + 516, 7);
+            memory.store32(scratch + 520, 256);
+            memory.store32(scratch + 524, 256);
+            memory.store32(scratch + 616, caps);
+            memory.store32(scratch + 620, caps2);
+            CHECK(method(dd, 6, {scratch + 512, scratch + 640, 0}) == 0);
+            const uint32_t surface = memory.load32(scratch + 640);
+            CHECK(surface != 0);
+            memory.store32(scratch + 1024, 380);
+            CHECK(method(dd, 11, {scratch + 1024, 0}) == 0);
+            CHECK(memory.load32(scratch + 1088) == 256u * 1024 * 1024 - 128);
+            CHECK(method(surface, 2, {}) == 0);
+            CHECK(method(dd, 11, {scratch + 1024, 0}) == 0);
+            CHECK(memory.load32(scratch + 1088) == 256u * 1024 * 1024 - 128);
+        }
+    }
+
     memory.store32(scratch + 512, 124);
     CHECK(method(source, 22, {scratch + 512}) == 0);
     CHECK(memory.load32(scratch + 520) == 4 && memory.load32(scratch + 524) == 4);

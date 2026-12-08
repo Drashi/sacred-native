@@ -80,12 +80,14 @@ fi
 # Fonts the game asks for by their Windows names: the port's Liberation faces stand in, then the system's.
 export SACRED_FONT_DIRS="$GAMEDIR/fonts:/usr/share/fonts"
 export SACRED_FULLSCREEN=1
+# LOCPATH (the port's C.UTF-8) only for the game: the firmware's own tools keep their C library's locales.
 
 # gptokeyb only for PortMaster's exit hotkey: the game reads the controller itself.
 $GPTOKEYB "sacred-native" &
 pm_platform_helper "$GAMEDIR/sacred-native"
 [ -f "$profile/sacred-native.log" ] && mv -f "$profile/sacred-native.log" "$profile/sacred-native.log.1"
-./sacred-native --assets "$game" --profile "$profile" --game-module "$module" > "$profile/sacred-native.log" 2>&1
+LOCPATH="$GAMEDIR/locale" ./sacred-native --assets "$game" --profile "$profile" --game-module "$module" \
+  > "$profile/sacred-native.log" 2>&1
 status=$?
 if [ $status -ne 0 ]; then
   echo "sacred-native exited with status $status; last lines of profile/sacred-native.log:"

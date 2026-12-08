@@ -108,6 +108,11 @@ for face in LiberationSans-Regular LiberationSans-Bold LiberationSans-Italic Lib
     install -m 644 "/usr/share/fonts/truetype/liberation/$face.ttf" "$port/fonts/"
 done
 
+# C.UTF-8 for the runtime's Unicode classes (GetStringTypeW and friends): firmwares without glibc locales
+# (stock TrimUI) have none; the launcher points LOCPATH here.
+mkdir -p "$port/locale"
+cp -R /usr/lib/locale/C.utf8 "$port/locale/"
+
 git show "HEAD:tools/dist/portmaster/Sacred Native.sh" > "$stage/Sacred Native.sh"
 chmod 755 "$stage/Sacred Native.sh"
 for f in port.json gameinfo.xml README.md; do git show "HEAD:tools/dist/portmaster/$f" > "$port/$f"; done

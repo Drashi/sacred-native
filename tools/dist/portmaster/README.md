@@ -41,8 +41,9 @@ The game checks that it was made from the `Sacred.exe` in `gamedata/`.
 A new profile (`ports/sacrednative/profile/`, with `Settings.cfg`, the saves and `sacred-native.log`) starts from
 your installation's `Settings.cfg` with: fullscreen at the screen's size, the controller on, render scale 1x, the
 original textures and a 30 FPS limit (movement and game logic keep their speed at any frame rate). Every option of
-Sacred Native's `README.md` works in `profile/Settings.cfg`, for example `FPS_LIMIT : 60` or `SHOW_FPS : 1`. Screens
-smaller than 1024x720 show the game scaled down.
+Sacred Native's `README.md` works in `profile/Settings.cfg`, for example `FPS_LIMIT : 60` or `SHOW_FPS : 1`. A screen
+lower than 768 pixels gets a frame of its shape 768 high (1366x768 on 1280x720), scaled down to the screen, so the
+menus, drawn for 1024x768, are shown whole.
 
 ## Controls
 

@@ -103,8 +103,13 @@ int main() {
     // Fullscreen without keys takes the display's size; a 1024x768 display keeps the original mode off.
     config = sacred::display_resolution(1920, 1080);
     EXPECT(config.enabled && config.width == 1920 && config.height == 1080);
+    // Lower than 768: the display's aspect at 768 high, even width.
+    config = sacred::display_resolution(1280, 720);
+    EXPECT(config.enabled && config.width == 1366 && config.height == 768);
     config = sacred::display_resolution(1280, 600);
-    EXPECT(config.enabled && config.width == 1280 && config.height == 720);
+    EXPECT(config.enabled && config.width == 1640 && config.height == 768);
+    config = sacred::display_resolution(960, 720);
+    EXPECT(!config.enabled && config.width == 1024 && config.height == 768);
     config = sacred::display_resolution(1024, 768);
     EXPECT(!config.enabled && config.width == 1024 && config.height == 768);
     // Not a number: treated as absent.

@@ -75,6 +75,13 @@ ResolutionConfig parse_resolution_settings(const std::string& text) {
 
 ResolutionConfig display_resolution(int width, int height) {
     ResolutionConfig config;
+    // A display lower than 768 gets a frame of its shape that is 768 high, scaled down on presentation: the screens
+    // drawn for 1024x768 (menus, loading, world map) need the full height to be shown whole as an inset.
+    if (height > 0 && height < 768) {
+        width = int((int64_t(width) * 768 + height - 1) / height + 1) & ~1;
+        height = 768;
+    }
+
     config.width = std::max(int32_t(width), resolution_min_width);
     config.height = std::max(int32_t(height), resolution_min_height);
     config.enabled = !(config.width == 1024 && config.height == 768);

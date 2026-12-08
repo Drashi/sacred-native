@@ -3,8 +3,12 @@
 #include "letterbox.h"
 #include "../runtime/process/memory.h"
 #include <SDL.h>
+#ifdef SACRED_GLES
+#include "gles_api.h"
+#else
 #define GL_GLEXT_PROTOTYPES
 #include <SDL_opengl.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -27,6 +31,16 @@
 
 namespace sacred {
 void configure_renderer_window() {
+#ifdef SACRED_GLES
+    // Handhelds (SACRED_GLES): OpenGL ES 3.0, which their GPUs and drivers offer without desktop GL.
+    if (SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) || SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0) ||
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES) ||
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1)) {
+        throw GuestFault(std::string("cannot configure GLES window: ") + SDL_GetError());
+    }
+
+    return;
+#endif
     // macOS exposes 3.2 and 4.1 profiles, not a 3.3 profile. Both hosts execute
     // the same GL 3.3 core subset; no optional extensions are used.
 #ifdef __APPLE__
@@ -205,7 +219,7 @@ class GlRenderer final : public Renderer {
 
             glBindVertexArray(arena_vao_);
             glBindBuffer(GL_ARRAY_BUFFER, arena_);
-            vertex_layout();
+            vertex_layout(arena_vao_);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, quad_indices_);
             if (!skin_vao_) {
                 glGenVertexArrays(1, &skin_vao_);
@@ -213,7 +227,7 @@ class GlRenderer final : public Renderer {
 
             glBindVertexArray(skin_vao_);
             glBindBuffer(GL_ARRAY_BUFFER, arena_);
-            vertex_layout();
+            vertex_layout(skin_vao_);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices_);
             glBindVertexArray(vao_);
         }
@@ -231,7 +245,45 @@ class GlRenderer final : public Renderer {
     GLuint ground_light_ = 0;
     bool ground_lit_applied_ = false;
     // DrawBatch::skin_rows as a buffer texture (RGBA32F, one vec4 a texel) on unit 3, which nothing else uses.
+    // GLES 3.0 has no buffer textures: there they are a 2D RGBA32F texture of gles_bone_row_texels texels a row
+    // (shaders.h BONE_ROW), grown when a batch needs more rows.
     GLuint bone_buffer_ = 0, bone_texture_ = 0;
+#ifdef SACRED_GLES
+    GLsizei bone_rows_ = 0;
+    std::vector<float> bone_pixels_;
+    void bone_rows_upload(const std::vector<float>& rows) {
+        const size_t texels = rows.size() / 4, width = size_t(gles_bone_row_texels);
+        const GLsizei height = GLsizei(std::max<size_t>(1, (texels + width - 1) / width));
+        glActiveTexture(GL_TEXTURE3);
+        if (!bone_texture_ || height > bone_rows_) {
+            GLint limit = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+            if (height > limit) {
+                throw GuestFault("too many bone rows for one batch");
+            }
+
+            if (!bone_texture_) {
+                glGenTextures(1, &bone_texture_);
+            }
+
+            bone_rows_ = std::max<GLsizei>(height, std::min<GLsizei>(limit, std::max<GLsizei>(bone_rows_ * 2, 4)));
+            glBindTexture(GL_TEXTURE_2D, bone_texture_);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, GLsizei(width), bone_rows_, 0, GL_RGBA, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+        }
+
+        // Whole rows: the last one padded.
+        bone_pixels_.assign(rows.begin(), rows.begin() + texels * 4);
+        bone_pixels_.resize(size_t(height) * width * 4, 0.0f);
+        glBindTexture(GL_TEXTURE_2D, bone_texture_);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GLsizei(width), height, GL_RGBA, GL_FLOAT, bone_pixels_.data());
+        glActiveTexture(GL_TEXTURE0);
+        applied_.unit = GL_TEXTURE0;
+    }
+#else
     void bone_rows_upload(const std::vector<float>& rows) {
         if (!bone_buffer_) {
             glGenBuffers(1, &bone_buffer_);
@@ -246,6 +298,7 @@ class GlRenderer final : public Renderer {
         glActiveTexture(GL_TEXTURE0);
         applied_.unit = GL_TEXTURE0;
     }
+#endif
 
     std::vector<float> ground_pixels_;
     void ground_light_upload(const GroundLight& light) {
@@ -314,7 +367,11 @@ class GlRenderer final : public Renderer {
         quad_capacity_ = capacity;
     }
 
-    void vertex_layout() {
+    // The vertex arrays of `vao` (bound, with its vertex buffer bound to GL_ARRAY_BUFFER) start at vertex `base`.
+    // Always 0, except for a GLES context without base-vertex draws (draw_elements below).
+    std::unordered_map<GLuint, GLint> layout_base_;
+    void vertex_layout(GLuint vao, GLint base = 0) {
+        layout_base_[vao] = base;
         const unsigned sizes[] = {4, 3, 4, 4, 2, 2};
         const size_t offsets[] = {offsetof(RenderVertex, position), offsetof(RenderVertex, normal),
                                   offsetof(RenderVertex, diffuse),  offsetof(RenderVertex, specular),
@@ -322,7 +379,7 @@ class GlRenderer final : public Renderer {
         for (unsigned i = 0; i < 6; ++i) {
             glEnableVertexAttribArray(i);
             glVertexAttribPointer(i, sizes[i], GL_FLOAT, GL_FALSE, sizeof(RenderVertex),
-                                  reinterpret_cast<const void*>(offsets[i]));
+                                  reinterpret_cast<const void*>(offsets[i] + size_t(base) * sizeof(RenderVertex)));
         }
     }
 
@@ -420,7 +477,11 @@ class GlRenderer final : public Renderer {
         case 3:
             return GL_CLAMP_TO_EDGE;
         case 4:
+#ifdef SACRED_GLES
+            return GL_CLAMP_TO_EDGE; // border clamping needs ES 3.2; the game's border colour is not drawn
+#else
             return GL_CLAMP_TO_BORDER;
+#endif
         default:
             throw GuestFault("unqualified D3D texture address mode");
         }
@@ -436,17 +497,23 @@ class GlRenderer final : public Renderer {
             char log[4096]{};
             glGetShaderInfoLog(shader, sizeof log, nullptr, log);
             glDeleteShader(shader);
-            throw GuestFault(std::string("GL 3.3 shader compilation failed: ") + log);
+            throw GuestFault(std::string("GL shader compilation failed: ") + log);
         }
 
         return shader;
     }
 
-    static GLuint link(const char* vertex_source, const char* fragment_source) {
-        GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source);
+    static GLuint link(const char* vertex_body, const char* fragment_body) {
+#ifdef SACRED_GLES
+        const std::string header = gles_shader_header;
+#else
+        const std::string header = desktop_shader_header;
+#endif
+        const std::string vertex_source = header + vertex_body, fragment_source = header + fragment_body;
+        GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source.c_str());
         GLuint fragment = 0;
         try {
-            fragment = compile(GL_FRAGMENT_SHADER, fragment_source);
+            fragment = compile(GL_FRAGMENT_SHADER, fragment_source.c_str());
         } catch (...) {
             glDeleteShader(vertex);
             throw;
@@ -464,7 +531,7 @@ class GlRenderer final : public Renderer {
             char log[4096]{};
             glGetProgramInfoLog(program, sizeof log, nullptr, log);
             glDeleteProgram(program);
-            throw GuestFault(std::string("GL 3.3 program link failed: ") + log);
+            throw GuestFault(std::string("GL program link failed: ") + log);
         }
 
         return program;
@@ -481,9 +548,88 @@ class GlRenderer final : public Renderer {
         glGenBuffers(1, &vertices_);
         glGenBuffers(1, &indices_);
         glBindBuffer(GL_ARRAY_BUFFER, vertices_);
-        vertex_layout();
+        vertex_layout(vao_);
     }
 
+    // glDrawElementsBaseVertex of the indices in the bound element buffer, `vao` bound with `buffer` its vertices.
+    // GLES 3.0 has no base vertex: without ES 3.2 or the OES/EXT extension the arrays are pointed at the base
+    // instead (six attribute pointers whenever the base changes).
+    void draw_elements(GLenum mode, GLsizei count, GLenum type, const void* offset, GLint base, GLuint vao,
+                       GLuint buffer) {
+#ifdef SACRED_GLES
+        if (draw_elements_base_vertex) {
+            draw_elements_base_vertex(mode, count, type, offset, base);
+            return;
+        }
+
+        layout_at(vao, buffer, base);
+        glDrawElements(mode, count, type, offset);
+#else
+        (void)vao;
+        (void)buffer;
+        glDrawElementsBaseVertex(mode, count, type, offset, base);
+#endif
+    }
+
+    void layout_at(GLuint vao, GLuint buffer, GLint base) {
+        auto found = layout_base_.find(vao);
+        if (found == layout_base_.end() || found->second != base) {
+            glBindBuffer(GL_ARRAY_BUFFER, buffer);
+            vertex_layout(vao, base);
+        }
+    }
+
+#ifdef SACRED_GLES
+    // Base-vertex draws: core in ES 3.2, else one of the extensions; SACRED_GLES_BASE_VERTEX=0 leaves them unused.
+    void gles_base_vertex() {
+        const char* setting = std::getenv("SACRED_GLES_BASE_VERTEX");
+        const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        int major = 0, minor = 0;
+        if (version) {
+            std::sscanf(version, "OpenGL ES %d.%d", &major, &minor);
+        }
+
+        auto extension = [](const char* name) {
+            GLint count = 0;
+            glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+            for (GLint i = 0; i < count; ++i) {
+                const char* listed = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+                if (listed && !std::strcmp(listed, name)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        const char* via = "attribute offsets";
+        if (!(setting && !std::strcmp(setting, "0"))) {
+            if (major > 3 || (major == 3 && minor >= 2)) {
+                draw_elements_base_vertex =
+                    reinterpret_cast<gles::DrawElementsBaseVertex>(SDL_GL_GetProcAddress("glDrawElementsBaseVertex"));
+                via = "ES 3.2";
+            }
+
+            if (!draw_elements_base_vertex && extension("GL_OES_draw_elements_base_vertex")) {
+                draw_elements_base_vertex = reinterpret_cast<gles::DrawElementsBaseVertex>(
+                    SDL_GL_GetProcAddress("glDrawElementsBaseVertexOES"));
+                via = "OES_draw_elements_base_vertex";
+            }
+
+            if (!draw_elements_base_vertex && extension("GL_EXT_draw_elements_base_vertex")) {
+                draw_elements_base_vertex = reinterpret_cast<gles::DrawElementsBaseVertex>(
+                    SDL_GL_GetProcAddress("glDrawElementsBaseVertexEXT"));
+                via = "EXT_draw_elements_base_vertex";
+            }
+
+            if (!draw_elements_base_vertex) {
+                via = "attribute offsets";
+            }
+        }
+
+        std::fprintf(stderr, "SACRED_GLES base_vertex=%s\n", via);
+    }
+
+#endif
 public:
     explicit GlRenderer(SDL_Window* window) : window_(window) {
         const char* path = nullptr;
@@ -495,17 +641,23 @@ public:
             const char* label;
             int major, minor, flags;
         };
-#ifdef __APPLE__
+#if defined(SACRED_GLES)
+        const Attempt attempts[] = {{"es-3.0", 3, 0, 0}};
+        constexpr int profile_wanted = SDL_GL_CONTEXT_PROFILE_ES;
+#elif defined(__APPLE__)
         const Attempt attempts[] = {{"core-4.1", 4, 1, 0}};
 #else
         const Attempt attempts[] = {{"core-3.3", 3, 3, 0},
                                     {"core-3.3-forward-compatible", 3, 3, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG},
                                     {"core-4.1-forward-compatible", 4, 1, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG}};
 #endif
+#ifndef SACRED_GLES
+        constexpr int profile_wanted = SDL_GL_CONTEXT_PROFILE_CORE;
+#endif
         for (const auto& attempt : attempts) {
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, attempt.major);
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, attempt.minor);
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profile_wanted);
             SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, attempt.flags);
             context_ = SDL_GL_CreateContext(window_);
             if (context_) {
@@ -530,10 +682,24 @@ public:
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major);
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minor);
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profile);
+#ifdef SACRED_GLES
+        if (major < 3 || profile != SDL_GL_CONTEXT_PROFILE_ES) {
+            SDL_GL_DeleteContext(context_);
+            throw GuestFault("GLES 3.0 context contract not satisfied");
+        }
+
+        if (const std::string missing = gles::load(); !missing.empty()) {
+            SDL_GL_DeleteContext(context_);
+            throw GuestFault("the GLES library lacks " + missing);
+        }
+
+        gles_base_vertex();
+#else
         if (major < 3 || (major == 3 && minor < 3) || profile != SDL_GL_CONTEXT_PROFILE_CORE) {
             SDL_GL_DeleteContext(context_);
             throw GuestFault("GL 3.3 core context contract not satisfied");
         }
+#endif
 
         std::fprintf(stderr, "SACRED_GL path=%s%s\n", path,
                      std::getenv("SACRED_GL_REEXEC") ? " (after software-rendering re-exec)" : "");
@@ -563,8 +729,11 @@ public:
             glDeleteTextures(1, &ground_light_);
         }
 
-        if (bone_buffer_) {
+        if (bone_texture_) {
             glDeleteTextures(1, &bone_texture_);
+        }
+
+        if (bone_buffer_) {
             glDeleteBuffers(1, &bone_buffer_);
         }
 
@@ -941,7 +1110,11 @@ public:
         glDepthMask(GL_TRUE);
         glClearColor(float((argb >> 16) & 255) / 255, float((argb >> 8) & 255) / 255, float(argb & 255) / 255,
                      float(argb >> 24) / 255);
+#ifdef SACRED_GLES
+        glClearDepthf(depth);
+#else
         glClearDepth(depth);
+#endif
         glStencilMask(0xff);
         glClearStencil(stencil_value);
         glClear((flags & 1 ? GL_COLOR_BUFFER_BIT : 0) | (flags & 2 ? GL_DEPTH_BUFFER_BIT : 0) |
@@ -997,7 +1170,11 @@ public:
         }
 
         if (all || state.min_z != old.min_z || state.max_z != old.max_z) {
+#ifdef SACRED_GLES
+            glDepthRangef(state.min_z, state.max_z);
+#else
             glDepthRange(state.min_z, state.max_z);
+#endif
         }
 
         if (retarget || rs != old.render) {
@@ -1054,7 +1231,10 @@ public:
                 glCullFace(rs[22] == 2 ? GL_FRONT : GL_BACK);
             }
 
+#ifndef SACRED_GLES
+            // ES has no point or wireframe fill; the game draws solid only.
             glPolygonMode(GL_FRONT_AND_BACK, rs[8] == 1 ? GL_POINT : rs[8] == 2 ? GL_LINE : GL_FILL);
+#endif
             integer("lighting", rs[137]);
             integer("colorVertex", rs[141]);
             integer("normalizeNormals", rs[143]);
@@ -1202,9 +1382,11 @@ public:
                                             : (ts[17] == 1 ? GL_NEAREST : GL_LINEAR));
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap_s);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap_t);
+#ifndef SACRED_GLES
             const GLfloat border[] = {float((ts[15] >> 16) & 255) / 255, float((ts[15] >> 8) & 255) / 255,
                                       float(ts[15] & 255) / 255, float(ts[15] >> 24) / 255};
             glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+#endif
             texture->sampler = sampler;
             texture->sampler_set = true;
         }
@@ -1456,11 +1638,18 @@ public:
                     }
 
                     if (range_count == 1) {
-                        glDrawElementsBaseVertex(GL_TRIANGLES, multi_counts_[0], GL_UNSIGNED_INT, multi_offsets_[0],
-                                                 multi_bases_[0]);
+                        draw_elements(GL_TRIANGLES, multi_counts_[0], GL_UNSIGNED_INT, multi_offsets_[0],
+                                      multi_bases_[0], arena_vao_, arena_);
                     } else {
+#ifdef SACRED_GLES
+                        for (uint32_t r = 0; r < range_count; ++r) {
+                            draw_elements(GL_TRIANGLES, multi_counts_[r], GL_UNSIGNED_INT, multi_offsets_[r],
+                                          multi_bases_[r], arena_vao_, arena_);
+                        }
+#else
                         glMultiDrawElementsBaseVertex(GL_TRIANGLES, multi_counts_.data(), GL_UNSIGNED_INT,
                                                       multi_offsets_.data(), GLsizei(range_count), multi_bases_.data());
+#endif
                     }
 
                     continue;
@@ -1550,11 +1739,16 @@ public:
 
                 previous = &item;
                 if (!item.index_count) {
+#ifdef SACRED_GLES
+                    if (!draw_elements_base_vertex) {
+                        layout_at(vao_, vertices_, 0);
+                    }
+#endif
                     glDrawArrays(modes[item.primitive - 1], item.first_vertex, item.vertex_count);
                 } else {
-                    glDrawElementsBaseVertex(
-                        modes[item.primitive - 1], item.index_count, GL_UNSIGNED_SHORT,
-                        reinterpret_cast<const void*>(uintptr_t(item.first_index) * sizeof(uint16_t)), base_vertex);
+                    draw_elements(modes[item.primitive - 1], item.index_count, GL_UNSIGNED_SHORT,
+                                  reinterpret_cast<const void*>(uintptr_t(item.first_index) * sizeof(uint16_t)),
+                                  base_vertex, item_vao, item.skin_mesh ? arena_ : vertices_);
                 }
             }
         } catch (...) {
@@ -1931,6 +2125,7 @@ private:
     // SACRED_GPU_TIME=1: GPU time from one present to the next (GL_TIME_ELAPSED, read a few frames late so the
     // query never stalls), as a stderr line per 300 presents.
     void gpu_time_frame() {
+#ifndef SACRED_GLES // timer queries need EXT_disjoint_timer_query on ES
         if (gpu_time_ < 0) {
             const char* on = std::getenv("SACRED_GPU_TIME");
             gpu_time_ = on && *on == '1';
@@ -1970,6 +2165,7 @@ private:
         glBeginQuery(GL_TIME_ELAPSED, gpu_queries_[gpu_frame_ % ring]);
         gpu_query_open_ = true;
         ++gpu_frame_;
+#endif
     }
 
     int gpu_time_ = -1;
@@ -2015,9 +2211,13 @@ private:
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         GLint previous = 0;
         glGetIntegerv(GL_READ_BUFFER, &previous);
+#ifdef SACRED_GLES
+        glReadBuffer(GL_BACK); // ES: the default framebuffer reads its back buffer only
+#else
         GLboolean double_buffer = GL_FALSE;
         glGetBooleanv(GL_DOUBLEBUFFER, &double_buffer);
         glReadBuffer(double_buffer ? GL_BACK : GL_FRONT);
+#endif
         glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         glReadBuffer(previous);
         if (glGetError() != GL_NO_ERROR) {

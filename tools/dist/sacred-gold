@@ -25,6 +25,7 @@ else default_profile="${XDG_DATA_HOME:-$HOME/.local/share}/Sacred Native/Sacred 
 usage() {
 cat <<'EOF'
 Usage: sacred-gold [--profile DIR] [--fullscreen|--windowed] [GAME_DIR] [-- EXTRA sacred-native OPTIONS...]
+       sacred-gold --export-handheld OUT_DIR [GAME_DIR]
 
 GAME_DIR is your existing Sacred Gold installation (the directory that contains Sacred.exe).
 It is only ever read. When omitted, the launcher uses, in order:
@@ -40,12 +41,18 @@ A default Settings.cfg (windowed, SOUND 1, SHOWMOVIE 1) is created there on firs
 Fullscreen: --fullscreen (remembered until --windowed), FULLSCREEN : 1 in Settings.cfg (converted to --fullscreen),
   SACRED_FULLSCREEN=1 for one run, or Alt/Option+Enter in the game window.
 Log file: <profile>/sacred-native.log (the previous run is kept as sacred-native.log.1).
+
+--export-handheld OUT_DIR builds the game module for a Linux ARM64 handheld (the PortMaster port of the same
+  Sacred Native version) from this installation, with the bundled Zig, and writes it to
+  OUT_DIR/sacrednative/game-module/: copy that folder into the handheld's ports/sacrednative/. The handheld cannot
+  build it itself (too little memory). The first export takes a few minutes; nothing is started.
 EOF
 }
 
 profile="${SACRED_PROFILE:-$default_profile}"
 game=""
 display_mode=""
+export_dir=""
 extra=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -54,6 +61,8 @@ while [ $# -gt 0 ]; do
                    profile="$2"; shift 2 ;;
         --fullscreen) display_mode=fullscreen; shift ;;
         --windowed) display_mode=windowed; shift ;;
+        --export-handheld) [ $# -ge 2 ] || { echo "sacred-gold: --export-handheld needs a directory" >&2; exit 2; }
+                           export_dir="$2"; shift 2 ;;
         --) shift; extra=("$@"); break ;;
         -*) echo "sacred-gold: unknown option $1 (see --help; engine options go after --)" >&2; exit 2 ;;
         *) if [ -z "$game" ]; then game="$1"; shift
@@ -108,6 +117,35 @@ case "$profile/" in
 esac
 
 printf '%s\n' "$game" > "$profile/game-path"
+
+# The handheld's game module: built here, in its own cache beside the desktop one, then only the library and its
+# module.info copied out.
+if [ -n "$export_dir" ]; then
+    [ -d "$res/source" ] && [ -x "$res/zig/zig" ] ||
+        { echo "sacred-gold: --export-handheld needs the bundle's translator and Zig" >&2; exit 1; }
+    cache="$(dirname "$profile")/game-module-aarch64-linux"
+    status_file="$cache.status"
+    mkdir -p "$cache" "$export_dir/sacrednative/game-module" ||
+        { echo "sacred-gold: cannot create $export_dir/sacrednative/game-module" >&2; exit 1; }
+    echo "sacred-gold: building the handheld game module in $cache (the first time takes a few minutes)"
+    { "$res/python/bin/python3" -I -B "$res/source/tools/launcher/build_game.py" --assets "$game" \
+        --recipe "$res/source/recipe.json.gz" --out "$cache" --target aarch64-linux --cc "'$res/zig/zig' cc"
+      echo $? > "$status_file"; } |
+    while read -r kind rest; do
+        case "$kind" in
+            STEP) echo "sacred-gold: ${rest#* }" ;;
+            PROGRESS) set -- $rest; [ $(( $1 % 200 )) = 0 ] || [ "$1" = "$2" ] && echo "sacred-gold:   $1 / $2" ;;
+            ERROR) echo "sacred-gold: $rest" >&2 ;;
+        esac
+    done
+
+    [ "$(cat "$status_file" 2>/dev/null)" = 0 ] ||
+        { echo "sacred-gold: the handheld module could not be built" >&2; exit 1; }
+    rm -f "$status_file"
+    cp "$cache/libsacred_game.so" "$cache/module.info" "$export_dir/sacrednative/game-module/" || exit 1
+    echo "sacred-gold: done: copy $export_dir/sacrednative/game-module into ports/sacrednative/ on the handheld"
+    exit 0
+fi
 
 if [ ! -f "$profile/Settings.cfg" ]; then
     cr=$'\r'

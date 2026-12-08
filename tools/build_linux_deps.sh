@@ -8,6 +8,9 @@
 # Needs the development headers SDL2's back ends compile against (X11, Wayland, xkbcommon, libdecor, PulseAudio,
 # ALSA, PipeWire, EGL/GL, drm/gbm) and zlib; SDL2 loads those libraries at run time (dlopen), so the bundle carries
 # none of them. FFmpeg is built separately by tools/build_ffmpeg.sh. Each step is skipped when its product exists.
+#   SACRED_LINUX_DEPS_DIR=DIR SACRED_LINUX_DEPS_SDL2=0 tools/build_linux_deps.sh
+#                                        -> DIR/prefix with FreeType alone (the PortMaster package uses the handheld's
+#                                           own SDL2, tools/dist/portmaster/make_package.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Linux ] || { echo "build_linux_deps.sh: Linux only" >&2; exit 1; }
@@ -23,10 +26,11 @@ if [ "$arch" != "$(uname -m)" ]; then
     # Headers of the sysroot by their path on the target (SDL2 keeps PipeWire's __FILE__ strings).
     sysroot_map=" -ffile-prefix-map=$sysroot="
 fi
-mkdir -p "build/linux-deps$suffix"
+deps_dir="${SACRED_LINUX_DEPS_DIR:-build/linux-deps$suffix}"
+mkdir -p "$deps_dir"
 # The physical directory: build/ may be a link, and the compiler names the sources by their real path, which is the
 # one -ffile-prefix-map below has to match.
-root=$(cd "build/linux-deps$suffix" && pwd -P)
+root=$(cd "$deps_dir" && pwd -P)
 dl=$root/dl src=$root/src prefix=$root/prefix
 mkdir -p "$dl" "$src" "$prefix"
 jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
@@ -52,7 +56,7 @@ if [ ! -e "$prefix/lib/pkgconfig/freetype2.pc" ]; then
     cmake --build "$src/freetype/build" --parallel "$jobs" && cmake --install "$src/freetype/build"
 fi
 
-if [ ! -e "$prefix/lib/pkgconfig/sdl2.pc" ]; then
+if [ "${SACRED_LINUX_DEPS_SDL2:-1}" != 0 ] && [ ! -e "$prefix/lib/pkgconfig/sdl2.pc" ]; then
     fetch sdl2 https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz \
         5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
     # Back ends the game needs; each one's client library is opened at run time.
@@ -64,5 +68,6 @@ if [ ! -e "$prefix/lib/pkgconfig/sdl2.pc" ]; then
 fi
 # SDL2's pkg-config file asks for an rpath to the prefix; the runtime's RUNPATH must stay $ORIGIN/lib (dev builds get
 # the prefix through CMake's build rpath).
-sed -i -E 's/ ?-Wl,-rpath,[^ ]+//g; s/ ?-Wl,--enable-new-dtags//g' "$prefix/lib/pkgconfig/sdl2.pc"
+[ ! -e "$prefix/lib/pkgconfig/sdl2.pc" ] ||
+    sed -i -E 's/ ?-Wl,-rpath,[^ ]+//g; s/ ?-Wl,--enable-new-dtags//g' "$prefix/lib/pkgconfig/sdl2.pc"
 echo "LINUX_DEPS_OK $prefix"

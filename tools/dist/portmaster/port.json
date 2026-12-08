@@ -1,0 +1,34 @@
+{
+    "version": 4,
+    "name": "sacrednative.zip",
+    "items": [
+        "Sacred Native.sh",
+        "sacrednative"
+    ],
+    "items_opt": [],
+    "attr": {
+        "title": "Sacred Native",
+        "porter": [
+            "Sacred Native contributors"
+        ],
+        "desc": "Sacred Gold (2004 action RPG) running natively: the game's own code translated to ARM64, with a native replacement of Windows, DirectX, Miles and DirectShow. Controller support built in.",
+        "desc_md": null,
+        "inst": "Needs your own Sacred Gold 2.28 (English, GOG). Copy the installation folder into ports/sacrednative/gamedata. The game module cannot be built on the device: on a computer, run 'sacred-gold --export-handheld DIR' from the Sacred Native bundle of the same version and copy DIR/sacrednative/game-module into ports/sacrednative.",
+        "inst_md": null,
+        "genres": [
+            "rpg",
+            "action"
+        ],
+        "image": {},
+        "rtr": false,
+        "exp": true,
+        "runtime": [],
+        "store": [],
+        "availability": "paid",
+        "reqs": [],
+        "arch": [
+            "aarch64"
+        ],
+        "min_glibc": "2.35"
+    }
+}

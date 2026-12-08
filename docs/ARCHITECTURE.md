@@ -134,9 +134,13 @@ The CPU semantics were checked instruction by instruction against reference impl
 
 These keep Linux and macOS on one code base; `tools/check_portability.sh` and `tools/scan_host_apis.sh` check them.
 
-1. OpenGL 3.3 core, nothing beyond 4.1 core (macOS's ceiling), no GLES-only paths. Context creation tries core 3.3 and
-   4.1; on Linux without a working context the process re-executes once with Mesa llvmpipe. One `SACRED_GL path=...`
-   log line says which path was taken.
+1. OpenGL 3.3 core, nothing beyond 4.1 core (macOS's ceiling). Context creation tries core 3.3 and 4.1; on Linux
+   without a working context the process re-executes once with Mesa llvmpipe. One `SACRED_GL path=...` log line says
+   which path was taken. The handheld build (`-DSACRED_GLES=ON`, `tools/dist/portmaster/`) runs the same renderer on
+   OpenGL ES 3.0: the shaders get a GLSL ES 3.00 header (`platform/shaders.h`), the bone rows go into a 2D float
+   texture instead of a buffer texture, base-vertex draws use ES 3.2 or its extension where present and otherwise
+   point the vertex arrays at the base, and border clamping, polygon modes and timer queries are left out. Its entry
+   points are looked up through SDL (`platform/gles_api.h`), so nothing links against the device's GLES library.
 2. The host page size is queried at run time; guest permissions stay in 4 KiB pages.
 3. Generated C and the runtime compile with both gcc and clang with warnings as errors, without GNU extensions.
 4. OS-specific APIs (`/proc`, `memfd_create`, `mremap`, `epoll`, ...) live only in `platform/`. Checkpoints use

@@ -73,6 +73,13 @@ Download the bundle for your system from the [releases page](https://github.com/
 2. Optional: `./install-desktop-entry.sh` adds Sacred Native with its icon to your desktop's application menu, for
    your user only. `--uninstall` removes it again; run it again after moving the folder.
 
+### Linux handhelds (PortMaster, experimental)
+
+`sacred-native-portmaster-aarch64.zip` is a PortMaster port for ARM64 handhelds with OpenGL ES 3.0 (first target:
+TrimUI Smart Pro on Knulli). The handheld cannot translate the game itself: a desktop bundle of the same version
+builds the game module for it with `sacred-gold --export-handheld DIR`. Installation and controls:
+[tools/dist/portmaster/README.md](tools/dist/portmaster/README.md).
+
 ### The launcher
 
 The **Game** page finds your installation (or lets you pick its folder with **Browse**), checks that it is Sacred

@@ -260,6 +260,17 @@ const std::vector<Option>& options() {
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},
+        {"SHARED_STASH",
+         Section::gameplay,
+         "Shared stash",
+         "The stash in town gets a button above its top left corner that switches between the hero's own stash and "
+         "a shared one, the same for all your heroes: put an item there with one hero, take it out with another. "
+         "Quest items stay with the hero. The shared stash is kept in SAVE/shared_stash.bin, never in a save game. "
+         "Loading an older save of a hero brings back what the hero had then, so an item can exist twice. Single "
+         "player only.",
+         {{"", "Off"}, {"1", "On"}},
+         {"0"},
+         ""},
         {"FIX_BUGS",
          Section::gameplay,
          "Fix the original's bugs",
@@ -424,6 +435,10 @@ std::string summary(const SettingsFile& settings, const ScreenSize& size, bool f
 
     if (choice("PERSIST_REGION_KILLS") == 1) {
         text += ", kept region counters";
+    }
+
+    if (choice("SHARED_STASH") == 1) {
+        text += ", shared stash";
     }
 
     if (choice("FIX_BUGS") == 1) {

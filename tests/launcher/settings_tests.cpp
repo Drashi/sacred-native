@@ -47,6 +47,8 @@ int main() {
         check(portal.recommended.empty() && portal.index_of("0") == 0, "TOWN_PORTAL is off unless chosen");
         const Option& kills = *find_option("PERSIST_REGION_KILLS");
         check(kills.recommended.empty() && kills.index_of("0") == 0, "PERSIST_REGION_KILLS is off unless chosen");
+        const Option& stash = *find_option("SHARED_STASH");
+        check(stash.recommended.empty() && stash.index_of("0") == 0, "SHARED_STASH is off unless chosen");
         const Option& runes = *find_option("QUEST_RUNES");
         check(runes.recommended.empty() && runes.index_of("0") == 0, "QUEST_RUNES is off unless chosen");
         const Option& fixes = *find_option("FIX_BUGS");
@@ -111,6 +113,11 @@ int main() {
                   "counters",
               "summary with kept region counters");
         file.set("PERSIST_REGION_KILLS", "0");
+        file.set("SHARED_STASH", "1");
+        check(summary(file, read_screen_size(file, false), true) ==
+                  "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, shared stash",
+              "summary with the shared stash");
+        file.set("SHARED_STASH", "0");
         file.set("FIX_BUGS", "1");
         check(summary(file, read_screen_size(file, false), true) ==
                   "Fullscreen, 1920 x 1080, 120 FPS, FPS counter, original Sacred look, auto pick-up, original bugs "

@@ -45,6 +45,10 @@ public:
     std::filesystem::path write_path(const std::string& name) { return file_path(name, true, 2); }
     // The installation's own file, never the profile overlay's replacement.
     std::filesystem::path install_path(const std::string& name) { return file_path(name, false, 3, false); }
+    // Serves `host` whenever the game reads the file `name` (a path under the installation, any case, e.g.
+    // "PAK/texture03.pak") in place of the profile's or the installation's own; writes are not affected. Set before
+    // the game runs (the shared stash's button texture).
+    void replace_file(const std::string& name, const std::filesystem::path& host);
     bool release_crt(uint32_t pointer) { return release(0, pointer) != 0; }
     // Stops the scheduler and joins every guest thread; call before any HLE subsystem is destroyed.
     void shutdown_threads();
@@ -74,6 +78,7 @@ private:
     };
     std::map<uint32_t, std::shared_ptr<Event>> events_;
     std::map<uint32_t, uint32_t> virtual_blocks_;
+    std::map<std::string, std::filesystem::path> replaced_files_; // lower-case relative path -> host file
     struct Critical {
         uint32_t owner = 0, recursion = 0, spin = 0;
     };

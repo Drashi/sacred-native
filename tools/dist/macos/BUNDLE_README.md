@@ -71,6 +71,15 @@ locations (`~/Games`, `~/Applications`, `/Applications`, CrossOver bottles' `dri
   after the region's name; below 1000 the region's quest appears) are kept with the save game, in
   `SAVE/GAMExx.regionkills` beside it, instead of starting over each time the game starts or goes back to the main
   menu. Each hero keeps its own counters; a save without that file starts every region over. Single player only.
+* `SHARED_STASH : 1` / `SACRED_SHARED_STASH=1` (off by default): a stash shared by all heroes of the profile. The
+  stash window in town gets a round button above its top left corner: one person while it shows the hero's own
+  stash, two people while it shows the shared one; a click switches. Items go in and out as in the hero's own stash
+  (drag and drop, Shift and click); quest items stay with the hero. The shared stash is kept in
+  `SAVE/shared_stash.bin` (written after every change, the previous one kept as `shared_stash.bin.bak`), never in a
+  save game. An item taken out belongs to the hero and goes with the hero's save, so loading an older save brings
+  back what the hero had then and an item can exist twice. The button's picture is made at start from the game's
+  own textures into `shared-stash-texture03.pak` in the profile; the installation is not changed.
+  `SACRED_SHARED_STASH=trace` logs what it does to `sacred-native.log`. Single player only.
 * `GAMEPAD : 1` / `SACRED_GAMEPAD=1` (off by default): play with a game controller (Xbox, PlayStation, Switch and
   others SDL knows). Mouse and keyboard keep working beside it. Buttons are named as on an Xbox pad; "LT +" means
   with the left trigger held.

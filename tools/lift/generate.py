@@ -146,6 +146,44 @@ NATIVE_STEPS[0x0044fda5] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x
 NATIVE_STEPS[0x0044fdda] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0x3ff0000000000000ull);"
 NATIVE_STEPS[0x0044fe0c] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0);"
 NATIVE_STEPS[0x004500da] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) sacred_animation_load(c->r[4]);"
+# The shared stash (SHARED_STASH, runtime/modules/shared_stash.h): guest words the runtime writes and the generated
+# code reads, after the bug fixes' word. ON: nonzero in a single player game with the option on. VIEW: 0 while the
+# stash window shows the hero's own stash, else the inventory index of the shared one (0x20, one past the 32 entries
+# of cInventory). ENTRY: the guest address of the shared stash's cInventoryEntry while it exists (the runtime's own
+# allocation, outside cInventory, so the inventory section of a save never holds it). BUTTON, BUTTON + 4: the toggle
+# button's screen rectangle (x | y << 16 of its top left and of its bottom right corner). CLICK: set to 1 here when the
+# button was clicked, cleared by the runtime.
+SHARED_STASH_ON: Final = 0x01831FD8
+SHARED_STASH_VIEW: Final = 0x01831FDC
+SHARED_STASH_ENTRY: Final = 0x01831FE0
+SHARED_STASH_BUTTON: Final = 0x01831FE4
+SHARED_STASH_CLICK: Final = 0x01831FEC
+_STASH_ENTRY = f"rd32({SHARED_STASH_ENTRY:#x}u)"
+# cInventory::entry (0x5dec90) and cInventory::moveItem (0x5decc0) give nothing for an index from 0x20 on: index 0x20
+# is the shared stash's entry while it exists. Both continue where an index below 0x20 has been turned into its entry
+# (moveItem: the source in ESI once EDI is pushed, the destination in EBP and its argument slot [ESP + 0x14]; entry:
+# at its RET for such an index, which has just cleared EAX, with the index at [ESP + 4]).
+NATIVE_STEPS[0x005decb7] = (f"if ((rd32(c->r[4] + 4u) & 0xffffu) == 0x20u) c->r[0] = {_STASH_ENTRY};")
+NATIVE_JUMPS[0x005decce] = (0x005decec, f"(c->r[1] & 0xffffu) == 0x20u && {_STASH_ENTRY} && "
+                                        f"(c->r[6] = {_STASH_ENTRY}, 1)")
+NATIVE_JUMPS[0x005decf0] = (0x005ded20, f"(c->r[7] & 0xffffu) == 0x20u && {_STASH_ENTRY} && "
+                                        f"(c->r[5] = {_STASH_ENTRY}, wr32(c->r[4] + 0x14u, c->r[5]), 1)")
+# cObjectManager::save (0x602300): an item that lies in the shared stash is written as an empty slot (the path of a
+# slot without an object), so no save game holds it; the shared stash keeps it in its own file.
+NATIVE_JUMPS[0x00602375] = (0x006023f2, f"{_STASH_ENTRY} && sacred_shared_stash_holds({_STASH_ENTRY}, c->r[7])")
+# cUI_Chest::receive_event (0x6acfc0), a mouse press while the stash window is shown (event in EDI): a left press on
+# the toggle button is the runtime's (CLICK) and goes no further.
+NATIVE_JUMPS[0x006ad19f] = (0x006ad4fc, f"rd32({SHARED_STASH_ON:#x}u) && sacred_shared_stash_click(c->r[7])")
+# Quest items (object flags +0x14 bit 0x800, what the tooltip's "quest item" line tests) stay out of the shared stash:
+# a drop of the item on the cursor (its object number in EDI) is refused there as if no cell were free, and so is
+# Shift and click on one in the backpack (its object number in EAX), which moves an item into the open stash.
+NATIVE_JUMPS[0x006ad2b2] = (0x006ad4fc, f"rd32({SHARED_STASH_VIEW:#x}u) && sacred_shared_stash_refuses(c->r[7])")
+NATIVE_JUMPS[0x006c0253] = (0x006c02d3, f"rd32({SHARED_STASH_VIEW:#x}u) && sacred_shared_stash_refuses(c->r[0])")
+# The two moves between backpack and stash that name the stash by its index 0x11 (Shift and click in the stash window,
+# its source, and in the backpack, its destination) take the shared stash's index while that one is shown: the index
+# was just pushed.
+NATIVE_STEPS[0x006ad27e] = f"if (rd32({SHARED_STASH_VIEW:#x}u)) wr32(c->r[4], rd32({SHARED_STASH_VIEW:#x}u));"
+NATIVE_STEPS[0x006c0266] = f"if (rd32({SHARED_STASH_VIEW:#x}u)) wr32(c->r[4], rd32({SHARED_STASH_VIEW:#x}u));"
 # The C runtime's _ftol of Sacred.exe, which the x87 runs take in as an operation (x87_fast.Compiler.call): entry ->
 # (length and FNV-1a of its code, offset of its FISTP m64, offset of its RET, instructions a call executes). The
 # lowering is tied to those bytes: with any others the call stays a call.
@@ -663,6 +701,9 @@ def generate(module: Module) -> list[str]:
         if not QUEST_RUNES_ON + 4 <= FIX_BUGS_ON < FIX_BUGS_ON + 4 <= resolution.inset:
             raise SystemExit(f"{RESOLUTION_SITES}: the bug fixes' word {FIX_BUGS_ON:#x} is not free")
 
+        if not FIX_BUGS_ON + 4 <= SHARED_STASH_ON < SHARED_STASH_CLICK + 4 <= resolution.inset:
+            raise SystemExit(f"{RESOLUTION_SITES}: the shared stash's words at {SHARED_STASH_ON:#x} are not free")
+
     resolution_used: set[int] = set()
     hooks_used: set[int] = set()
 
@@ -715,6 +756,9 @@ def generate(module: Module) -> list[str]:
               "int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode);\n"
               "uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class);\n"
               "void sacred_animation_load(uint32_t esp);\n"
+              "int sacred_shared_stash_holds(uint32_t entry, uint32_t object);\n"
+              "int sacred_shared_stash_click(uint32_t event);\n"
+              "int sacred_shared_stash_refuses(uint32_t ref);\n"
               "uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx);\n"
               "extern uint32_t sacred_record_lru_edx;\n")
     declaration = ('struct GeneratedEntry { uint32_t address; void (*function)(X86*); };\n')

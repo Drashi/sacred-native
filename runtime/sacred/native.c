@@ -953,3 +953,41 @@ void sacred_animation_load(uint32_t esp) {
         wr64(esp + 0x18, 0x3ff0000000000000ull);
     }
 }
+
+/* The shared stash (SHARED_STASH, runtime/modules/shared_stash.h; tools/lift/generate.py SHARED_STASH_*). Its
+ * entry is a cInventoryEntry: cells of 12 bytes from +0x18 (the object number of an item in the cell of its top left
+ * corner), width and height u16 at +0x115c and +0x115e. */
+int sacred_shared_stash_holds(uint32_t entry, uint32_t object) {
+    const uint32_t ref = rd32(object + 0xcu);
+    const uint32_t cells = (uint32_t)rd16(entry + 0x115cu) * rd16(entry + 0x115eu);
+    for (uint32_t i = 0; ref && i < cells && i < 370u; ++i) {
+        if (rd32(entry + 0x18u + i * 12u) == ref) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+/* A mouse event of cUI_Chest::receive_event (+4 the button, 0 the left one; +8, +0xc the screen position) on the
+ * toggle button's rectangle: the click is the runtime's. */
+int sacred_shared_stash_click(uint32_t event) {
+    const uint32_t from = rd32(0x01831fe4u), to = rd32(0x01831fe8u);
+    const int32_t x = (int32_t)rd32(event + 8u), y = (int32_t)rd32(event + 0xcu);
+    if (!to || rd32(event + 4u) != 0 || x < (int32_t)(from & 0xffffu) || y < (int32_t)(from >> 16) ||
+        x >= (int32_t)(to & 0xffffu) || y >= (int32_t)(to >> 16)) {
+        return 0;
+    }
+
+    wr32(0x01831fecu, 1);
+    return 1;
+}
+
+/* A quest item (object flags +0x14 bit 0x800, the tooltip's "quest item" test at 0x5c5612) may not go into the
+ * shared stash. The object of a number: cObjectManager (0xad5c40) +4, its table of objects. */
+int sacred_shared_stash_refuses(uint32_t ref) {
+    const uint32_t manager = rd32(0x00ad5c40u);
+    const uint32_t first = manager ? rd32(manager + 4u) : 0, last = manager ? rd32(manager + 8u) : 0;
+    const uint32_t object = ref && first && ref < (last - first) / 4u ? rd32(first + ref * 4u) : 0;
+    return object && (rd32(object + 0x14u) & 0x800u) != 0;
+}

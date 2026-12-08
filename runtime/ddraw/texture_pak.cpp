@@ -72,7 +72,8 @@ uint16_t u16(const PakBytes& data, size_t at) {
 
 bool texture_pak_read(const std::string& path,
                       const std::function<void(unsigned, const char*, const PixelImage&, unsigned)>& entry,
-                      TexturePakStats& stats, std::string* error, bool report) {
+                      TexturePakStats& stats, std::string* error, bool report,
+                      const std::function<bool(const char*)>& wanted) {
     const PakBytes data(path);
     if (data.size() < 0x100 || std::memcmp(data.data(), "TEX\3", 4)) {
         if (error) {
@@ -108,6 +109,10 @@ bool texture_pak_read(const std::string& path,
 
         char name[33]{};
         std::memcpy(name, data.data() + offset, 32);
+        if (wanted && !wanted(name)) {
+            continue;
+        }
+
         const uint32_t width = u16(data, offset + 32), height = u16(data, offset + 34);
         const uint32_t format = u32(data, offset + 36) & 0xff;
         const uint8_t* body = data.data() + offset + 0x50;

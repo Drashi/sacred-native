@@ -6,6 +6,7 @@
 #include "auto_pickup.h"
 #include "town_portal.h"
 #include "region_kills.h"
+#include "shared_stash.h"
 #include "gamepad_play.h"
 #include <cstdlib>
 #include <cstring>
@@ -408,6 +409,21 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
+        // SHARED_STASH : 1 in Settings.cfg (or SACRED_SHARED_STASH=1, which wins): the town stash gets a button that
+        // switches it to a stash all heroes of the profile share (shared_stash.h).
+        std::unique_ptr<sacred::SharedStash> shared_stash;
+        {
+            const char* env = std::getenv("SACRED_SHARED_STASH");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "SHARED_STASH");
+            if (!value.empty() && value != "0") {
+                sacred::SharedStash::Options options;
+                options.trace = value == "trace";
+                options.save_dir = profile + "/SAVE";
+                shared_stash = std::make_unique<sacred::SharedStash>(event, options);
+            }
+        }
+
         // Both keep something beside the save games, so both see the files the game opens.
         if (town_portal || region_kills) {
             environment.file_opened = [portal = town_portal.get(), kills = region_kills.get()](const std::string& path,
@@ -452,6 +468,19 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
         sacred::Startup startup(control, loader, environment);
         startup.bind();
+        if (shared_stash) {
+            // The button's picture: one more texture in a copy of PAK/texture03.pak the game then reads.
+            const std::string pak = profile + "/shared-stash-texture03.pak";
+            std::string error;
+            if (sacred::SharedStash::build_texture_pak(startup.read_path("PAK/texture.pak").string(),
+                                                       startup.read_path("PAK/texture03.pak").string(), pak, &error)) {
+                startup.replace_file("PAK/texture03.pak", pak);
+                event("SHARED_STASH on");
+            } else {
+                event("SHARED_STASH_DISABLED " + error);
+                shared_stash.reset();
+            }
+        }
         // Startup has seeded the profile's Settings.cfg (never the installation's): GFX32 and COMPAT_VIDEO are held
         // at 1 before the game reads the file (see resolution.h).
         {
@@ -826,6 +855,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
             if (region_kills) {
                 region_kills->present(sacred::active_control());
+            }
+
+            if (shared_stash) {
+                shared_stash->present(sacred::active_control());
             }
 
             if (quest_runes) {

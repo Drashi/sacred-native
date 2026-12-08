@@ -1221,6 +1221,13 @@ std::filesystem::path Startup::file_path(const std::string& input, bool writing,
         throw GuestFault("file path escapes installation/profile");
     }
 
+    if (!writing && overlay && !replaced_files_.empty()) {
+        const auto replaced = replaced_files_.find(lower(relative.generic_string()));
+        if (replaced != replaced_files_.end()) {
+            return replaced->second;
+        }
+    }
+
     auto resolve = [&](const std::filesystem::path& base) {
         auto path = base;
         for (const auto& part : relative) {
@@ -1279,6 +1286,17 @@ std::filesystem::path Startup::file_path(const std::string& input, bool writing,
     }
 
     return profile;
+}
+
+void Startup::replace_file(const std::string& name, const std::filesystem::path& host) {
+    std::string key = std::filesystem::path(name).lexically_normal().generic_string();
+    for (char& c : key) {
+        if (c >= 'A' && c <= 'Z') {
+            c += 'a' - 'A';
+        }
+    }
+
+    replaced_files_[key] = host;
 }
 
 Result Startup::call(StartupApi api, const std::vector<uint64_t>& args) {

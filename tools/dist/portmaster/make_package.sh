@@ -55,6 +55,7 @@ fi
 
 [ -x "$build/sacred-native" ] || { echo "missing $build/sacred-native" >&2; exit 1; }
 rm -rf "$stage" "dist/$name.zip"
+mkdir -p dist # a fresh checkout (CI) has none
 port=$stage/sacrednative
 mkdir -p "$port/libs.aarch64" "$port/licenses" "$port/fonts" "$port/gamedata" "$port/game-module"
 install -m 755 "$build/sacred-native" "$port/sacred-native"

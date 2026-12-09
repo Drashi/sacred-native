@@ -45,6 +45,12 @@ Sacred Native's `README.md` works in `profile/Settings.cfg`, for example `FPS_LI
 lower than 768 pixels gets a frame of its shape 768 high (1366x768 on 1280x720), scaled down to the screen, so the
 menus, drawn for 1024x768, are shown whole.
 
+A town needs 600 MB and more. On a device with less than 1.5 GB of memory and swap together, the launcher switches
+on swap while the game runs and off when it ends: a 512 MB swap file made at the first start (which takes a little
+longer), `sacrednative/swapfile`, or `/boot/sacrednative.swap` where the port's file system cannot hold a swap file
+(exFAT on Knulli). The file can be deleted when the game is not running; it is made again at the next start.
+`SACRED_SWAP_MB=0` in the environment turns it off, another number sets the size.
+
 ## Controls
 
 The game reads the controller itself (`GAMEPAD : 1`); buttons as on an Xbox pad:

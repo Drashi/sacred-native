@@ -82,6 +82,46 @@ export SACRED_FONT_DIRS="$GAMEDIR/fonts:/usr/share/fonts"
 export SACRED_FULLSCREEN=1
 # LOCPATH (the port's C.UTF-8) only for the game: the firmware's own tools keep their C library's locales.
 
+# Swap for the game's run where memory and swap together are below 1.5 GB: a town takes 600 MB and more, and the
+# firmware's frontend stays in memory. A swap file (made once, SACRED_SWAP_MB, default 512, 0: none) in the port's
+# folder, or in /boot where the port's file system cannot hold one (exFAT through FUSE on Knulli); switched off again
+# when the game ends. No zram: its compressed pages take the very memory the kernel and the GPU driver run out of.
+# Without swapon (or root) the game just runs without.
+total_kb=$(( $(awk '/^(MemTotal|SwapTotal):/ {s += $2} END {print s}' /proc/meminfo) ))
+swap_mb=${SACRED_SWAP_MB:-512}
+swap_dev=
+# Switches on the swap file $1, made first if missing; a place that refused once is marked by $2 and not tried again.
+swap_on() {
+  [ -f "$2" ] && return 1
+  if [ ! -f "$1" ]; then
+    command -v mkswap >/dev/null 2>&1 || return 1
+    local free_kb
+    free_kb=$(df -Pk "$(dirname "$1")" 2>/dev/null | awk 'NR == 2 {print $4}')
+    [ "${free_kb:-0}" -gt $(( (swap_mb + 256) * 1024 )) ] || return 1
+    echo "Sacred Native: making a ${swap_mb} MB swap file $1 (once)"
+    { dd if=/dev/zero of="$1.tmp" bs=1M count="$swap_mb" && chmod 600 "$1.tmp" && mkswap "$1.tmp" &&
+      mv "$1.tmp" "$1" && sync; } >/dev/null 2>&1 || { rm -f "$1.tmp"; return 1; }
+  fi
+  if swapon "$1" 2>/dev/null; then
+    swap_dev="$1"
+    return 0
+  fi
+  # Refused by the file system: removed and not made again.
+  rm -f "$1"
+  touch "$2"
+  return 1
+}
+if [ "$swap_mb" -gt 0 ] && [ "$total_kb" -lt 1500000 ] && command -v swapon >/dev/null 2>&1; then
+  swap_on "$GAMEDIR/swapfile" "$GAMEDIR/swapfile.unsupported" ||
+    swap_on /boot/sacrednative.swap "$GAMEDIR/boot-swap.unsupported"
+  echo "Sacred Native: swap ${swap_dev:-not available}"
+fi
+swap_off() {
+  [ -n "$swap_dev" ] && swapoff "$swap_dev" 2>/dev/null
+  swap_dev=
+}
+trap swap_off EXIT
+
 # gptokeyb only for PortMaster's exit hotkey: the game reads the controller itself.
 $GPTOKEYB "sacred-native" &
 pm_platform_helper "$GAMEDIR/sacred-native"
@@ -93,5 +133,7 @@ if [ $status -ne 0 ]; then
   echo "sacred-native exited with status $status; last lines of profile/sacred-native.log:"
   tail -n 20 "$profile/sacred-native.log"
 fi
+
+swap_off
 
 pm_finish

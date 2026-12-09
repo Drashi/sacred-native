@@ -64,7 +64,8 @@ case "$arch" in
     x86_64)
         zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
         python_sha=df15fe60d3ff55bf9dcf25824b5572756bb8816ff93865a273d3301d7066a8b7
-        zig_libc='x86-linux-gnu|x86-linux-any|any-linux-any|generic-glibc' ;;
+        # x86_64's, and aarch64's for the handheld export (sacred-gold --export-handheld)
+        zig_libc='x86-linux-gnu|x86-linux-any|aarch64-linux-gnu|aarch64-linux-any|any-linux-any|generic-glibc' ;;
 esac
 zig_url=https://ziglang.org/download/$zig_version/zig-$arch-linux-$zig_version.tar.xz
 python_url="$python_release/cpython-3.13.18%2B20261026-$arch-unknown-linux-gnu-install_only_stripped.tar.gz"

@@ -635,21 +635,23 @@ MenuBackdrops::MenuBackdrops(const std::string& directory, const std::vector<std
         }
 
         if (tile_pixels.empty()) {
+            // Only the screens' own tiles: texture.pak holds a few thousand 256x256 tiles, all of them decoded
+            // would take more memory than a handheld has.
+            std::set<std::string> needed;
+            for (const BackdropScreen& s : backdrop_screens()) {
+                needed.insert(s.tiles.begin(), s.tiles.end());
+            }
+
             for (const auto& pak : base) {
                 TexturePakStats stats;
                 texture_pak_read(
                     pak.string(),
                     [&](unsigned, const char* name, const PixelImage& image, unsigned) {
-                        std::string upper = name;
-                        for (char& c : upper) {
-                            c = char(std::toupper(static_cast<unsigned char>(c)));
-                        }
-
-                        if (image.width == 256 && image.height == 256 && upper.find(".TGA") != std::string::npos) {
-                            tile_pixels[upper] = unpack(image);
+                        if (image.width == 256 && image.height == 256) {
+                            tile_pixels[upper(name)] = unpack(image);
                         }
                     },
-                    stats, nullptr);
+                    stats, nullptr, false, [&](const char* name) { return needed.count(upper(name)) != 0; });
             }
         }
 

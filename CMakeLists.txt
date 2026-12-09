@@ -13,6 +13,9 @@ option(SACRED_GAME_MODULE "Load the generated game code from a shared library (-
 # QA hooks: --qa-* options, SACRED_QA_* environment switches and the WinMain checkpoint asserts.
 option(SACRED_QA "Compile the QA hooks (OFF for distribution)" ON)
 # The distribution's FFmpeg may be GPL-configured: never for distributed binaries.
+# OpenGL ES 3.0 instead of desktop OpenGL 3.3/4.1 core (Linux handhelds, tools/dist/portmaster/): the renderer looks
+# its entry points up through SDL, so nothing links against libGLESv2 or libEGL; only their headers are needed.
+option(SACRED_GLES "Render with OpenGL ES 3.0 (Linux handhelds) instead of desktop OpenGL" OFF)
 option(SACRED_ALLOW_SYSTEM_FFMPEG "Allow the system FFmpeg when the pinned LGPL prefix is absent" OFF)
 set(SACRED_ASSETS "" CACHE PATH
     "Read-only Sacred Gold installation (default: $SACRED_ASSETS); asset-dependent tests are skipped without it")
@@ -237,7 +240,14 @@ endif()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
-find_package(OpenGL REQUIRED)
+if(SACRED_GLES)
+    if(APPLE)
+        message(FATAL_ERROR "SACRED_GLES is for Linux (macOS has no OpenGL ES)")
+    endif()
+    pkg_check_modules(GLES REQUIRED glesv2)
+else()
+    find_package(OpenGL REQUIRED)
+endif()
 # The game's movies (WMV/WMA) are read with FFmpeg; a build without it skips every movie, as the game does when one
 # cannot be opened.
 option(SACRED_MOVIES "Play the game's movies (needs the pinned LGPL FFmpeg of tools/build_ffmpeg.sh)" ON)
@@ -332,7 +342,13 @@ add_library(sacred_window STATIC platform/window_host.cpp platform/renderer_gl.c
     platform/font_match.cpp
     platform/fvf.cpp platform/app_icon.cpp)
 target_include_directories(sacred_window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(sacred_window PUBLIC PkgConfig::SDL2 OpenGL::GL PRIVATE PkgConfig::FONTS)
+if(SACRED_GLES)
+    target_link_libraries(sacred_window PUBLIC PkgConfig::SDL2 PRIVATE PkgConfig::FONTS)
+    target_include_directories(sacred_window SYSTEM PRIVATE ${GLES_INCLUDE_DIRS})
+    target_compile_definitions(sacred_window PRIVATE SACRED_GLES=1)
+else()
+    target_link_libraries(sacred_window PUBLIC PkgConfig::SDL2 OpenGL::GL PRIVATE PkgConfig::FONTS)
+endif()
 # The fullscreen area of a display: AppKit on macOS (the notch), the whole display elsewhere.
 if(APPLE)
     enable_language(OBJCXX)

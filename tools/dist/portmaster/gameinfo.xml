@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./Sacred Native.sh</path>
+    <name>Sacred Native</name>
+    <desc>Sacred Gold, the 2004 action RPG, running natively on the handheld: the game's own code translated to ARM64 on a computer from your copy of the game, with a native replacement of Windows, DirectX, Miles and DirectShow. Needs your own Sacred Gold 2.28 (GOG).</desc>
+    <developer>Sacred Native contributors</developer>
+    <publisher>Sacred Native contributors</publisher>
+    <genre>RPG</genre>
+  </game>
+</gameList>

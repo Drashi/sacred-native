@@ -4,6 +4,14 @@ again after an update. Nothing of the game is shipped: the C is generated from t
 Sacred.exe, granny.dll and tincat2.dll, then compiled into one shared library the runtime loads.
 
     build_game.py --assets GAME --recipe recipe.json.gz --out DIR [--cc CC]... [--jobs N] [--qa 0|1]
+                  [--target aarch64-linux]
+    build_game.py --recipe recipe.json.gz --source-stamp
+
+--target aarch64-linux builds the module for a Linux ARM64 handheld on another machine (tools/dist/portmaster/):
+the handheld has too little memory to translate and compile it. Only a compiler that produces aarch64 ELF code is
+taken: `zig cc` gets `-target aarch64-linux-gnu.2.35` (glibc 2.35, the PortMaster package's floor), and on a Linux
+ARM64 machine the system compiler qualifies as it is. DIR/module.info then names the target, the module ABI and the
+source stamp; --source-stamp prints that stamp alone, so a runtime package can say which modules match it.
 
 --cc names a C compiler command ("cc", "zig cc"); given several times, the first one that compiles and links a
 probe with the module's flags is used, so the system compiler can go first and the bundled Zig after it. The
@@ -53,8 +61,41 @@ def say(*words: object) -> None:
     print(*words, flush=True)
 
 
-def module_name() -> str:
-    return "libsacred_game.dylib" if platform.system() == "Darwin" else "libsacred_game.so"
+# Cross targets: name -> (system, machine, zig target, ELF e_machine).
+TARGETS = {"aarch64-linux": ("Linux", "aarch64", "aarch64-linux-gnu.2.35", 0xB7)}
+HOST_MACHINE = {"arm64": "aarch64", "AMD64": "x86_64"}.get(platform.machine(), platform.machine())
+
+
+class Target:
+    def __init__(self, name: str | None):
+        self.name = name
+        if name is None:
+            self.system, self.machine, self.zig, self.elf = platform.system(), HOST_MACHINE, None, None
+        else:
+            self.system, self.machine, self.zig, self.elf = TARGETS[name]
+
+        self.cross = (self.system, self.machine) != (platform.system(), HOST_MACHINE)
+
+    def module_name(self) -> str:
+        return "libsacred_game.dylib" if self.system == "Darwin" else "libsacred_game.so"
+
+    def compiler(self, cc: list[str]) -> list[str] | None:
+        """The command for this target, or None when the compiler cannot produce it."""
+        if not self.cross:
+            return cc
+
+        if os.path.basename(cc[0]) in ("zig", "zig.exe") and cc[1:2] == ["cc"]:
+            return [*cc, "-target", self.zig]
+
+        return None
+
+    def produced_by(self, library: Path) -> bool:
+        """Whether a linked library is code for this target (checked for cross builds only)."""
+        if self.elf is None:
+            return True
+
+        head = library.read_bytes()[:20]
+        return head[:4] == b"\x7fELF" and int.from_bytes(head[18:20], "little") == self.elf
 
 
 def supports(cc: list[str], flag: str, work: Path) -> bool:
@@ -62,6 +103,9 @@ def supports(cc: list[str], flag: str, work: Path) -> bool:
     probe.write_text("int x;\n")
     result = subprocess.run([*cc, flag, "-c", str(probe), "-o", str(work / "probe.o")],
                             capture_output=True)
+    for name in ("probe.c", "probe.o"):
+        (work / name).unlink(missing_ok=True)
+
     return result.returncode == 0
 
 
@@ -73,7 +117,7 @@ def developer_tools() -> bool:
         return False
 
 
-def usable(cc: list[str], work: Path) -> bool:
+def usable(cc: list[str], work: Path, target: Target) -> bool:
     """Whether a compiler builds a shared library with the module's flags (and exists at all)."""
     if platform.system() == "Darwin" and "/" not in cc[0] and not developer_tools():
         return False  # /usr/bin/cc and friends are stubs that open the installer of the command line tools
@@ -89,10 +133,13 @@ def usable(cc: list[str], work: Path) -> bool:
             return False
 
         link = [*cc, "-shared", "-o", str(work / "probe.so"), str(work / "probe.o")]
-        if platform.system() == "Darwin":
+        if target.system == "Darwin":
             link[len(cc):len(cc) + 1] = ["-dynamiclib", "-undefined", "dynamic_lookup"]
 
-        return subprocess.run(link, capture_output=True, timeout=300).returncode == 0
+        if subprocess.run(link, capture_output=True, timeout=300).returncode:
+            return False
+
+        return target.produced_by(work / "probe.so")
     except (OSError, subprocess.TimeoutExpired):
         return False
     finally:
@@ -100,7 +147,10 @@ def usable(cc: list[str], work: Path) -> bool:
             (work / name).unlink(missing_ok=True)
 
 
-def stamp_of(args: argparse.Namespace, cc: list[str]) -> str:
+def source_stamp(recipe: Path) -> str:
+    """The hash of everything the module is made from besides the player's files and the compiler: the translator,
+    the headers and stand-ins the generated code compiles with, and the recipe. A runtime built from the same sources
+    loads a module with the same stamp."""
     digest = hashlib.sha256()
     for name in INPUT_FILES:
         digest.update(name.encode() + b"\0" + (ROOT / name).read_bytes())
@@ -111,31 +161,59 @@ def stamp_of(args: argparse.Namespace, cc: list[str]) -> str:
     for path in sorted((ROOT / "runtime/cpu").glob("*.h")):
         digest.update(path.read_bytes())
 
-    digest.update(args.recipe.read_bytes())
+    digest.update(recipe.read_bytes())
+    return digest.hexdigest()
+
+
+def stamp_of(args: argparse.Namespace, cc: list[str], target: Target) -> str:
+    digest = hashlib.sha256(source_stamp(args.recipe).encode())
     # The compiler by what it is, not where it lies or how its path is quoted.
     version = subprocess.run([*cc, "--version"], capture_output=True, text=True).stdout
     digest.update(version.encode() + " ".join(FLAGS + DEFINES).encode() + f"qa={args.qa}".encode())
+    if target.name:
+        digest.update(f"target={target.name}".encode())
+
     return digest.hexdigest()
+
+
+def module_abi() -> int:
+    for line in (ROOT / "runtime/modules/game_module.h").read_text().splitlines():
+        if line.startswith("#define SACRED_GAME_MODULE_ABI "):
+            return int(line.split()[2].rstrip("uU"))
+
+    raise RuntimeError("SACRED_GAME_MODULE_ABI not found")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--assets", type=Path, required=True)
+    parser.add_argument("--assets", type=Path)
     parser.add_argument("--recipe", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--target", choices=sorted(TARGETS))
+    parser.add_argument("--source-stamp", action="store_true")
     parser.add_argument("--cc", action="append", default=[])
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     parser.add_argument("--qa", type=int, default=0)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
+    if args.source_stamp:
+        print(source_stamp(args.recipe))
+        return 0
+
+    if args.assets is None or args.out is None:
+        parser.error("--assets and --out are required")
+
+    target = Target(args.target)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    module = out / module_name()
+    module = out / target.module_name()
     try:
         candidates = args.cc or [os.environ.get("CC") or "cc"]
-        cc = next((shlex.split(c) for c in candidates if usable(shlex.split(c), out)), None)
+        commands = (target.compiler(shlex.split(c)) for c in candidates)
+        cc = next((c for c in commands if c is not None and usable(c, out, target)), None)
         if cc is None:
-            raise RuntimeError("no working C compiler (tried " + ", ".join(candidates) + ")")
+            wanted = f" for {target.name}" if target.cross else ""
+            raise RuntimeError(f"no working C compiler{wanted} (tried " + ", ".join(candidates) + ")")
 
         say("COMPILER", shlex.join(cc))
         say("STEP verify Checking the game files")
@@ -147,7 +225,7 @@ def main() -> int:
             if RECIPE.digest(source) != listing.sha256:
                 raise RuntimeError(f"{filename} is not the supported version (Sacred Gold 2.28, English)")
 
-        stamp = stamp_of(args, cc)
+        stamp = stamp_of(args, cc, target)
         stamp_file = out / "module.stamp"
         if not args.force and module.is_file() and stamp_file.is_file() and stamp_file.read_text().strip() == stamp:
             say("DONE", module)
@@ -168,7 +246,7 @@ def main() -> int:
         sources += [ROOT / "runtime/sacred/native.c", ROOT / "runtime/sacred/tile_row.c"]
 
         flags = list(FLAGS)
-        if platform.machine() in ("aarch64", "arm64") and supports(cc, "-mno-outline", out):
+        if target.machine == "aarch64" and supports(cc, "-mno-outline", out):
             flags.append("-mno-outline")  # see CMakeLists.txt: the outliner costs 40% of game-thread time
 
         if args.qa:
@@ -181,25 +259,25 @@ def main() -> int:
         say("PROGRESS 0", len(sources))
 
         def compile_one(source: Path) -> Path:
-            target = objects / (source.parent.name + "_" + source.stem + ".o")
-            command = [*cc, *flags, *DEFINES, *includes, "-c", str(source), "-o", str(target)]
+            output = objects / (source.parent.name + "_" + source.stem + ".o")
+            command = [*cc, *flags, *DEFINES, *includes, "-c", str(source), "-o", str(output)]
             done = subprocess.run(command, capture_output=True, text=True)
             if done.returncode:
                 raise RuntimeError(f"compiling {source.name} failed:\n{done.stderr[-2000:]}")
 
-            return target
+            return output
 
         built = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            for count, target in enumerate(pool.map(compile_one, sources), 1):
-                built.append(target)
+            for count, built_object in enumerate(pool.map(compile_one, sources), 1):
+                built.append(built_object)
                 say("PROGRESS", count, len(sources))
 
         say("STEP link Linking")
         listing = out / "objects.txt"
         listing.write_text("\n".join(shlex.quote(str(p)) for p in built) + "\n")
         link = [*cc, "-shared", "-o", str(module) + ".tmp", f"@{listing}"]
-        if platform.system() == "Darwin":
+        if target.system == "Darwin":
             link[len(cc):len(cc) + 1] = ["-dynamiclib", "-undefined", "dynamic_lookup"]
 
         done = subprocess.run(link, capture_output=True, text=True)
@@ -207,6 +285,10 @@ def main() -> int:
             raise RuntimeError("linking failed:\n" + done.stderr[-2000:])
 
         os.replace(str(module) + ".tmp", module)
+        if target.name:
+            (out / "module.info").write_text(f"target={target.name}\nabi={module_abi()}\nqa={args.qa}\n"
+                                             f"source={source_stamp(args.recipe)}\n")
+
         stamp_file.write_text(stamp + "\n")
         say("DONE", module)
         return 0

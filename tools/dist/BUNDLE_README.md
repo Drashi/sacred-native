@@ -39,6 +39,10 @@ From a terminal the same happens with
 The path is remembered. Without an argument the launcher tries `$SACRED_GOLD_DIR`, the remembered path and common
 locations (`~/GOG Games`, `~/Games`, Wine `drive_c`, Steam, `/opt`), and otherwise prints how to pass it.
 
+For the PortMaster port of the same version (Linux ARM64 handhelds, which cannot build the game module themselves),
+`./sacred-gold --export-handheld DIR "/path/to/Sacred Gold"` builds it for aarch64 with the bundled Zig and writes
+`DIR/sacrednative/game-module/`; copy that folder into the handheld's `ports/sacrednative/`.
+
 * Profile (settings, saves): `${XDG_DATA_HOME:-~/.local/share}/Sacred Native/Sacred Gold` (`--profile DIR` or `$SACRED_PROFILE` to change).
 * First run seeds `Settings.cfg` there from the installation's file with `FULLSCREEN : 0`, `SOUND : 1`, `SHOWMOVIE : 1`
   (a minimal file if the installation has none). The launcher's Settings page edits the keys below in it, or edit it

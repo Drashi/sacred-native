@@ -8,7 +8,8 @@
 # prefix /ffmpeg and installed through DESTDIR: no path of the build machine ends up in a shipped library.
 # SACRED_TARGET_ARCH=x86_64 on a Linux ARM64 machine cross-builds into build/ffmpeg-x86_64/prefix with clang and the
 # sysroot of tools/build_x86_64_sysroot.sh (cmake/toolchain-x86_64-linux-gnu.cmake). Without nasm the x86 assembly
-# is left out (the C decoders remain; the game's movies are small).
+# is left out (the C decoders remain; the game's movies are small). SACRED_FFMPEG_DIR=DIR builds into DIR/prefix
+# instead (the PortMaster package, tools/dist/portmaster/make_package.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # macOS: the deployment target of the runtime and of tools/build_macos_deps.sh. Without it the libraries require the
@@ -34,7 +35,8 @@ if [ "$arch" != "$(uname -m)" ]; then
         --cc=x86_64-linux-gnu-clang --cxx=x86_64-linux-gnu-clang++ --ld=x86_64-linux-gnu-clang)
 fi
 case "$arch" in x86_64 | i?86) command -v nasm >/dev/null || cross+=(--disable-x86asm) ;; esac
-root=$PWD/build/ffmpeg$suffix
+mkdir -p "${SACRED_FFMPEG_DIR:-build/ffmpeg$suffix}"
+root=$(cd "${SACRED_FFMPEG_DIR:-build/ffmpeg$suffix}" && pwd)
 dl=$root/dl src=$root/src build=$root/build prefix=$root/prefix
 mkdir -p "$dl"
 tarball=$dl/ffmpeg-$version.tar.xz

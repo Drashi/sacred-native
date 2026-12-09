@@ -1,8 +1,23 @@
 #pragma once
 
 namespace sacred {
-inline constexpr const char* vertex_shader = R"GLSL(#version 330 core
-layout(location=0) in vec4 position;
+// The shaders below are written once for both contexts; the renderer puts one of these headers in front of each.
+// Desktop: GLSL 3.30 core (macOS's 4.1 core context accepts it). OpenGL ES 3.0 (SACRED_GLES, the handheld build):
+// GLSL ES 3.00 with high precision everywhere, and the bone rows in a 2D float texture, 1024 texels a row, because
+// buffer textures need ES 3.2.
+inline constexpr const char* desktop_shader_header = R"GLSL(#version 330 core
+#define BONE_SAMPLER samplerBuffer
+#define BONE_ROW(i) texelFetch(boneRows, (i))
+)GLSL";
+inline constexpr const char* gles_shader_header = R"GLSL(#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+#define BONE_SAMPLER sampler2D
+#define BONE_ROW(i) texelFetch(boneRows, ivec2((i) & 1023, (i) >> 10), 0)
+)GLSL";
+inline constexpr int gles_bone_row_texels = 1024;
+inline constexpr const char* vertex_shader = R"GLSL(layout(location=0) in vec4 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 diffuse;
 layout(location=3) in vec4 specular;
@@ -28,7 +43,7 @@ uniform vec4 skinColor;
 // The batch's bone rows (DrawBatch::skin_rows, three a bone) in a buffer texture uploaded once per batch; a skinned
 // draw starts at boneBase. As a uniform array (bones[192]) they made the default uniform block 3 KB bigger, and
 // every draw call after any uniform change paid for copying it.
-uniform samplerBuffer boneRows;
+uniform BONE_SAMPLER boneRows;
 uniform int boneBase;
 uniform int normalizeNormals, localViewer, specularEnable;
 uniform ivec4 materialSources;
@@ -69,6 +84,9 @@ vec4 groundColor(vec2 screen) {
     return vec4(floor(floor(diffuse.r*255.0+0.5)*ramp/256.0)/255.0,1.0);
 }
 void main() {
+#ifdef GL_ES
+    gl_PointSize=1.0; // ES leaves the size of a point undefined unless the shader writes it
+#endif
     texcoord[0]=texCount.x==2 ? (texMatrix0*vec4(uv0,1.0,0.0)).xy : uv0;
     texcoord[1]=texCount.y==2 ? (texMatrix1*vec4(uv1,1.0,0.0)).xy : uv1;
     if (transformed != 0) {
@@ -88,7 +106,7 @@ void main() {
             float w=specular[k];
             if (w==0.0) continue;
             int b=3*((int(uv1.x+0.5)>>(6*k))&63);
-            vec4 r0=texelFetch(boneRows,boneBase+b), r1=texelFetch(boneRows,boneBase+b+1), r2=texelFetch(boneRows,boneBase+b+2);
+            vec4 r0=BONE_ROW(boneBase+b), r1=BONE_ROW(boneBase+b+1), r2=BONE_ROW(boneBase+b+2);
             objectPosition+=w*vec3(dot(r0.xyz,position.xyz)+r0.w,dot(r1.xyz,position.xyz)+r1.w,dot(r2.xyz,position.xyz)+r2.w);
             objectNormal+=w*vec3(dot(r0.xyz,normal),dot(r1.xyz,normal),dot(r2.xyz,normal));
         }
@@ -139,8 +157,7 @@ void main() {
 }
 )GLSL";
 
-inline constexpr const char* fragment_shader = R"GLSL(#version 330 core
-in vec4 vertexDiffuse, vertexSpecular;
+inline constexpr const char* fragment_shader = R"GLSL(in vec4 vertexDiffuse, vertexSpecular;
 in vec2 texcoord[2];
 in float eyeDepth;
 uniform sampler2D texture0, texture1;
@@ -194,7 +211,7 @@ void main() {
         if (textureBound[stage]==0 &&
             ((colorOp[stage]!=3 && (colorArg1[stage]&15)==2) ||
              (colorOp[stage]!=2 && (colorArg2[stage]&15)==2))) break;
-        vec2 uv=texcoord[coordinate[stage]];
+        vec2 uv=coordinate[stage]==0 ? texcoord[0] : texcoord[1]; // ES: no dynamic index into inputs
         vec4 tex=textureBound[stage]==0 ? vec4(1.0) :
             stage==0 ? texture(texture0,uv) : texture(texture1,uv);
         vec4 color=combine(colorOp[stage],argument(colorArg1[stage],tex,current),
@@ -218,8 +235,7 @@ void main() {
 )GLSL";
 // Presentation of a scaled rectangle of a surface (HD mode insets): a quad over the viewport, no vertex attributes.
 // `source` is the texel rectangle (x0, y0, x1, y1; row y0 is the top) shown in the viewport.
-inline constexpr const char* resample_vertex_shader = R"GLSL(#version 330 core
-uniform vec4 source;
+inline constexpr const char* resample_vertex_shader = R"GLSL(uniform vec4 source;
 out vec2 position;
 void main() {
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
@@ -230,8 +246,7 @@ void main() {
 // Catmull-Rom resampling in texel space, its kernel widened by the minification factor (`spread`, texels per
 // destination pixel, at least 1), normalised and clamped; texels outside the rectangle repeat its edge, so the rest
 // of the frame never bleeds in.
-inline constexpr const char* resample_fragment_shader = R"GLSL(#version 330 core
-uniform sampler2D image;
+inline constexpr const char* resample_fragment_shader = R"GLSL(uniform sampler2D image;
 uniform vec4 source;
 uniform vec2 spread;
 uniform vec4 shade;

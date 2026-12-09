@@ -178,15 +178,17 @@ sys.path[:0] = [root + "/tools/lift", root + "/tools/launcher", root + "/third_p
 import generate, build_game, translate, pe, x86dec  # noqa: F401
 PY
 # The C compiler for Macs without Xcode's command line tools: only what compiling and linking C for macOS needs
-# (Darwin headers and libSystem stubs, clang's headers, compiler_rt and the std it is built from).
+# (Darwin headers and libSystem stubs, clang's headers, compiler_rt and the std it is built from), plus the glibc
+# headers and stubs of Linux ARM64 for the handheld export (sacred-gold --export-handheld, about 15 MB).
 if [ "${BUNDLE_ZIG:-1}" != 0 ]; then
 zig_archive="$(fetch "$zig_url" "$zig_sha")"
 mkdir -p "$out/zig" && tar -C "$out/zig" --strip-components=1 -xJf "$zig_archive"
 for d in "$out"/zig/lib/libc/include/*; do
-    case "${d##*/}" in any-darwin-any) ;; *) rm -rf "$d" ;; esac
+    case "${d##*/}" in any-darwin-any | aarch64-linux-gnu | aarch64-linux-any | any-linux-any | generic-glibc) ;;
+        *) rm -rf "$d" ;; esac
 done
 
-rm -rf "$out"/zig/lib/libc/{mingw,musl,wasi,glibc,freebsd,netbsd,openbsd} \
+rm -rf "$out"/zig/lib/libc/{mingw,musl,wasi,freebsd,netbsd,openbsd} \
        "$out"/zig/lib/{libtsan,libcxx,libcxxabi,docs,build-web,lldb,init} "$out/zig/doc"
 zig_check="$build/zig-check"
 mkdir -p "$zig_check"
@@ -194,6 +196,9 @@ printf 'extern int helper(int);\nint f(int x) { return helper(x) + 1; }\n' > "$z
 ZIG_GLOBAL_CACHE_DIR="$zig_check/cache" ZIG_LOCAL_CACHE_DIR="$zig_check/cache" \
     "$out/zig/zig" cc -O1 -fPIC -dynamiclib -undefined dynamic_lookup "$zig_check/t.c" -o "$zig_check/t.dylib" ||
     { echo "the bundled zig cannot build a dylib" >&2; exit 1; }
+ZIG_GLOBAL_CACHE_DIR="$zig_check/cache" ZIG_LOCAL_CACHE_DIR="$zig_check/cache" \
+    "$out/zig/zig" cc -target aarch64-linux-gnu.2.35 -O1 -fPIC -shared "$zig_check/t.c" -o "$zig_check/t.so" ||
+    { echo "the bundled zig cannot build an aarch64 Linux library (handheld export)" >&2; exit 1; }
 fi
 
 # Self-containment: no absolute paths outside the OS in any load command, and dyld resolves everything.

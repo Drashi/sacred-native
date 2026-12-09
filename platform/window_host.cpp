@@ -52,6 +52,13 @@ void WindowHost::video() {
     }
 
     set_app_identity();
+#if defined(__linux__)
+    // Without a window system (KMSDRM, the handhelds' drivers) SDL's evdev keyboard takes over SIGSEGV and SIGBUS
+    // to restore the console, and passes them on with raise(), which drops the fault address: the guest stack
+    // growth of the runtime's fault handler (runtime/process/control.cpp) then fails and the game dies. SIGINT and
+    // SIGTERM end the process directly instead of as a quit event. SDL_NO_SIGNAL_HANDLERS=0 in the environment wins.
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         throw GuestFault(std::string("SDL video initialization failed: ") + SDL_GetError());
     }
@@ -265,8 +272,11 @@ void WindowHost::load_arrow_cursor() {
             arrow_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
         }
 
-        if (!arrow_) {
-            throw GuestFault(std::string("cannot create arrow cursor: ") + SDL_GetError());
+        // Video drivers without a pointer (the handhelds' mali/KMSDRM) have no system cursors: the game draws its own
+        // cursor anyway, so the arrow stays unset there.
+        if (!arrow_ && !arrow_missing_) {
+            arrow_missing_ = true;
+            std::fprintf(stderr, "SDL_CURSOR arrow unavailable: %s\n", SDL_GetError());
         }
     });
 }

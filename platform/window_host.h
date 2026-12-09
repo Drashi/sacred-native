@@ -211,6 +211,7 @@ private:
     int display_ = 0, display_x_ = 0, display_y_ = 0;
     static constexpr uint32_t injected_pointer = 0x51a0c0de;
     SDL_Cursor* arrow_ = nullptr;
+    bool arrow_missing_ = false;
     std::map<uint32_t, SDL_Window*> windows_;
     // SDL thread only: the client geometry the guest asked for and whether the host window is fullscreen.
     struct LogicalWindow {

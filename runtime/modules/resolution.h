@@ -17,7 +17,8 @@ constexpr int32_t resolution_min_width = 1024, resolution_min_height = 720;
 ResolutionConfig parse_resolution_settings(const std::string& text);
 ResolutionConfig read_resolution_settings(const std::string& settings_path);
 // The mode for a whole host display (fullscreen without explicit keys): its size raised to the minimum, off when that
-// is the original 1024x768.
+// is the original 1024x768. A display lower than 768 gets the frame of its aspect that is 768 high (1280x720 ->
+// 1366x768), which the presentation scales down, so the 1024x768 screens fit whole.
 ResolutionConfig display_resolution(int width, int height);
 // Opt-in HD rendering options, all off by default (Settings.cfg keys, then the environment, which wins):
 //   RENDER_SCALE : k   / SACRED_RENDER_SCALE=k    internal render scale, integer 1..4 (others are ignored with a

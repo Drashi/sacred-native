@@ -354,7 +354,12 @@ void Thread::grow_stack() {
         throw GuestFault("guest stack reservation exhausted");
     }
 
-    memory_.commit(page, Memory::page_size, Read | Write, owner_);
+    // Commit the whole host page the guard page lies in. The host mapping is made in host pages (16 KiB on Apple
+    // silicon), so committing one guest page maps its neighbours too: generated code then writes them without a host
+    // fault (no grow_to), while the page table still calls them uncommitted and the next checked access faults.
+    const uint32_t host_page = uint32_t(memory_.arena().host_page());
+    page = std::max(page / host_page * host_page, stack_bottom_ + Memory::page_size);
+    memory_.commit(page, stack_limit - page, Read | Write, owner_);
     stack_limit = page;
     memory_.store32(teb + 8, stack_limit);
 }

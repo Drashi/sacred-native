@@ -124,7 +124,9 @@ static void qualify(const std::string& assets, const std::string& build) {
     CHECK(control.invoke(fixture_indirect_call, none, {}).integer == 46);
     CHECK(control.invoke(fixture_tail_jump, two, {17, 29}).integer == 46);
     CHECK(control.invoke(fixture_stack_probe, none, {}).integer == 85);
-    CHECK(thread.stack_limit == thread.stack_top - 0x3e000);
+    // Growth commits whole host pages (16 KiB on Apple silicon) so the page table matches the host mapping.
+    const uint32_t host_page = uint32_t(memory.arena().host_page());
+    CHECK(thread.stack_limit == (thread.stack_top - 0x3e000) / host_page * host_page);
     CHECK(memory.load32(thread.teb + 8) == thread.stack_limit);
     CHECK(memory.load32(thread.stack_limit) == 0);
     uint32_t guard = thread.stack_limit - Memory::page_size;

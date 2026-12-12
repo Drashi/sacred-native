@@ -90,6 +90,10 @@ what it does, and writes a change into the profile's `Settings.cfg` at once.
 From a terminal the same works with `sacred-gold "/path/to/Sacred Gold"`: `./sacred-gold` on Linux,
 `"/Applications/Sacred Native.app/Contents/MacOS/sacred-gold"` on macOS.
 
+Underworld uses exported heroes of level 25 or higher. For GOG installations, Sacred Native initializes the supplied
+starter heroes from `__support/save/save/hero*.pax` into the profile's `Save` folder once, including existing profiles.
+Occupied export slots and saved campaigns are preserved. See [Underworld starter heroes](docs/notes/underworld-heroes.md).
+
 ### Where things live
 
 |                          | macOS                                                 | Linux                                    |

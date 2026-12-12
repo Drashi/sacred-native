@@ -9,69 +9,23 @@
 
 namespace sacred {
 namespace {
-struct WavInfo {
-    uint32_t base = 0, file_size = 0, format = 0, rate = 0, align = 0, per_block = 0, data = 0, data_len = 0,
-             samples = 0;
-    uint16_t bits = 0, channels = 0;
+struct WavInfo : WavHeader {
+    uint32_t base = 0, data = 0;
 };
-// Walks the RIFF chunks of a WAV image in guest memory.
-bool parse_wav(Control& c, uint32_t base, WavInfo& info) {
-    unsigned char head[12];
-    c.memory.read(base, head, sizeof head);
-    if (std::memcmp(head, "RIFF", 4) || std::memcmp(head + 8, "WAVE", 4)) {
+// Metadata reads stay in the guest address space; the shared parser checks RIFF and chunk bounds.
+bool parse_wav(Control& c, uint32_t base, WavInfo& info, uint32_t available = wav_size_limit) {
+    const uint32_t capacity = uint32_t(std::min<uint64_t>(available, Memory::size - base));
+    if (!read_wav_header([&](uint32_t offset, void* out, size_t size) { c.memory.read(base + offset, out, size); },
+                         capacity, info)) {
         return false;
     }
 
-    uint32_t riff;
-    std::memcpy(&riff, head + 4, 4);
-    const uint32_t limit = std::min<uint32_t>(riff + 8, 0x4000000u);
-    info = WavInfo{};
+    if (uint64_t(base) + info.data_offset > UINT32_MAX) {
+        return false;
+    }
+
     info.base = base;
-    info.file_size = limit;
-    for (uint32_t at = 12; at + 8 <= limit;) {
-        unsigned char chunk[8];
-        c.memory.read(base + at, chunk, 8);
-        uint32_t size;
-        std::memcpy(&size, chunk + 4, 4);
-        if (!std::memcmp(chunk, "fmt ", 4) && size >= 16) {
-            unsigned char fmt[24] = {};
-            c.memory.read(base + at + 8, fmt, std::min<uint32_t>(size, sizeof fmt));
-            uint16_t tag;
-            std::memcpy(&tag, fmt, 2);
-            std::memcpy(&info.channels, fmt + 2, 2);
-            std::memcpy(&info.rate, fmt + 4, 4);
-            uint16_t align;
-            std::memcpy(&align, fmt + 12, 2);
-            info.align = align;
-            std::memcpy(&info.bits, fmt + 14, 2);
-            if (size >= 20) {
-                uint16_t spb;
-                std::memcpy(&spb, fmt + 18, 2);
-                info.per_block = spb;
-            }
-
-            info.format = tag;
-        } else if (!std::memcmp(chunk, "data", 4)) {
-            info.data = base + at + 8;
-            info.data_len = std::min<uint32_t>(size, limit - at - 8);
-            break;
-        }
-
-        at += 8 + size + (size & 1);
-    }
-
-    if (!info.format || !info.data || !info.channels) {
-        return false;
-    }
-
-    if (info.format == 1) {
-        info.samples = info.data_len / (uint32_t(info.channels) * std::max<uint32_t>(info.bits / 8, 1));
-    } else if (info.per_block && info.align) {
-        info.samples = info.data_len / info.align * info.per_block;
-    } else {
-        throw GuestFault("unqualified WAV format tag " + std::to_string(info.format));
-    }
-
+    info.data = base + info.data_offset;
     return true;
 }
 }
@@ -154,7 +108,7 @@ void Miles::bind() {
             }
 
             WavInfo info;
-            if (!parse_wav(c, uint32_t(a[0]), info)) {
+            if (!parse_wav(c, uint32_t(a[0]), info, uint32_t(a[1]))) {
                 return Result{0, {}};
             }
 
@@ -432,7 +386,8 @@ void Miles::bind() {
         }
 
         WavInfo info;
-        if (!parse_wav(c, image, info)) {
+        // AIL_set_sample_file supplies no length; named samples do supply their complete image size.
+        if (!parse_wav(c, image, info, size ? size : wav_size_limit)) {
             // Not RIFF: recognise an MP3 image from its bytes (ID3 tag or MPEG frame sync), as the ASI plugin did.
             std::vector<uint8_t> bytes(size);
             c.memory.read(image, bytes.data(), bytes.size());

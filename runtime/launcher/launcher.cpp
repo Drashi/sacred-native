@@ -1496,7 +1496,10 @@ int main(int, char** argv) {
         if (ui->button({16, H - 76, side - 32, 56}, busy ? "Building..." : "Play", !busy && problem.empty(),
                        Ui::Kind::play, busy ? nullptr : &play)) {
             page = Page::play;
-            persist();
+            if (!persist()) {
+                page = Page::settings;
+                continue;
+            }
             std::error_code status;
             fs::create_directories(module_dir, status);
             build.finished = build.failed = false;

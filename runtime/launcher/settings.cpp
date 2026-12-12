@@ -101,6 +101,7 @@ bool SettingsFile::save(const std::filesystem::path& file) const {
         }
 
         out << text();
+        out.close();
         if (!out) {
             return false;
         }
@@ -109,10 +110,12 @@ bool SettingsFile::save(const std::filesystem::path& file) const {
     std::error_code status;
     std::filesystem::rename(partial, file, status);
     if (status) {
-        std::filesystem::remove(partial, status);
+        std::error_code cleanup;
+        std::filesystem::remove(partial, cleanup);
+        return false;
     }
 
-    return !status;
+    return true;
 }
 
 std::string SettingsFile::get(const std::string& key) const {

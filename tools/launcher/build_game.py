@@ -49,12 +49,16 @@ FLAGS = ["-std=gnu11", "-O1", "-g0", "-fexceptions", "-fno-fast-math", "-ffp-con
          "-fvisibility=hidden", "-w"]
 INCLUDES = [".", "third_party/recomp-kit/runtime", "third_party/bochs", "third_party/bochs/softfloat3e/include"]
 # Inputs besides the recipe and the player's files that change the module.
-INPUT_FILES = ["tools/lift/generate.py", "tools/lift/recipe.py", "tools/lift/resolution.py",
-               "tools/lift/resolution_sites.json", "tools/lift/x87_fast.py", "tools/lift/promote.py",
+INPUT_FILES = ["tools/launcher/build_game.py", "tools/lift/generate.py", "tools/lift/recipe.py",
+               "tools/lift/resolution.py", "tools/lift/resolution_sites.json", "tools/lift/x87_fast.py",
+               "tools/lift/promote.py",
                "runtime/sacred/native.c", "runtime/sacred/tile_row.c", "runtime/granny/native.c",
                "runtime/modules/game_module.h", "runtime/modules/resolution_table.h",
                "third_party/recomp-kit/runtime/x86.h", "third_party/recomp-kit/runtime/seh.h",
-               "third_party/recomp-kit/runtime/intrinsics.h"]
+               "third_party/recomp-kit/runtime/intrinsics.h", "third_party/recomp-kit/tools/game_config.py",
+               "third_party/bochs/config.h", "data/entry-targets.json", "data/entry-cpuid.json"]
+INPUT_GLOBS = ["third_party/recomp-kit/tools/recomp/*.py", "runtime/cpu/*.h",
+               "third_party/bochs/softfloat3e/include/**/*.h"]
 
 
 def say(*words: object) -> None:
@@ -152,14 +156,12 @@ def source_stamp(recipe: Path) -> str:
     the headers and stand-ins the generated code compiles with, and the recipe. A runtime built from the same sources
     loads a module with the same stamp."""
     digest = hashlib.sha256()
-    for name in INPUT_FILES:
-        digest.update(name.encode() + b"\0" + (ROOT / name).read_bytes())
+    paths = {ROOT / name for name in INPUT_FILES}
+    for pattern in INPUT_GLOBS:
+        paths.update(ROOT.glob(pattern))
 
-    for path in sorted((ROOT / "third_party/recomp-kit/tools/recomp").glob("*.py")):
-        digest.update(path.read_bytes())
-
-    for path in sorted((ROOT / "runtime/cpu").glob("*.h")):
-        digest.update(path.read_bytes())
+    for path in sorted(paths):
+        digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0" + path.read_bytes())
 
     digest.update(recipe.read_bytes())
     return digest.hexdigest()

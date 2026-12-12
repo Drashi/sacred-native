@@ -162,7 +162,7 @@ endif()
 
 find_package(Threads REQUIRED)
 add_library(sacred_process STATIC platform/guest_arena.cpp platform/digest.cpp
-    runtime/process/memory.cpp runtime/process/loader.cpp)
+    runtime/process/memory.cpp runtime/process/loader.cpp runtime/process/localization.cpp)
 target_include_directories(sacred_process PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(sacred_process PRIVATE -Wall -Wextra -Werror ${SACRED_RUNTIME_OPT} -g1)
 add_executable(process_tests tests/process/loader_tests.cpp)
@@ -176,8 +176,10 @@ target_link_libraries(hd_resolution_tests PRIVATE sacred_process)
 target_compile_options(hd_resolution_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
 add_test(NAME hd_resolution COMMAND hd_resolution_tests)
 # The launcher's settings page: Settings.cfg editing, option choices, screen sizes.
-add_executable(launcher_settings_tests tests/launcher/settings_tests.cpp runtime/launcher/settings.cpp)
+add_executable(launcher_settings_tests tests/launcher/settings_tests.cpp runtime/launcher/settings.cpp
+    runtime/launcher/languages.cpp)
 target_include_directories(launcher_settings_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(launcher_settings_tests PRIVATE sacred_process)
 target_compile_options(launcher_settings_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
 add_test(NAME launcher_settings COMMAND launcher_settings_tests)
 add_test(NAME process_fixtures_16k COMMAND process_tests --host-page 16384)
@@ -381,6 +383,7 @@ set_tests_properties(menu_virtual_cursor PROPERTIES TIMEOUT 60
 add_library(sacred_startup STATIC platform/system_info.cpp platform/calendar.cpp platform/file_metadata.cpp
     runtime/win32/startup.cpp runtime/win32/threads.cpp runtime/win32/strings.cpp runtime/win32/locale.cpp
     runtime/win32/system.cpp runtime/win32/input.cpp runtime/win32/virtual.cpp runtime/win32/menu.cpp
+    runtime/win32/localization.cpp
     runtime/win32/gdi.cpp runtime/win32/crt.cpp runtime/win32/registry.cpp runtime/win32/winsock.cpp
     platform/net_socket.cpp
     runtime/ddraw/ddraw.cpp runtime/ddraw/device.cpp runtime/ddraw/surfaces.cpp runtime/ddraw/surface_pixels.cpp
@@ -400,6 +403,14 @@ target_compile_options(menu_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
 if(SACRED_ASSETS)
     add_test(NAME menu_boundary COMMAND menu_tests "${SACRED_ASSETS}")
     set_tests_properties(menu_boundary PROPERTIES TIMEOUT 30)
+endif()
+add_executable(localization_tests tests/menu/localization_tests.cpp)
+target_link_libraries(localization_tests PRIVATE sacred_startup)
+target_compile_options(localization_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
+add_test(NAME localization_format COMMAND localization_tests)
+if(SACRED_ASSETS)
+    add_test(NAME localization_resources COMMAND localization_tests "${SACRED_ASSETS}")
+    set_tests_properties(localization_resources PROPERTIES TIMEOUT 30)
 endif()
 add_executable(window_tests tests/menu/window_tests.cpp)
 target_link_libraries(window_tests PRIVATE sacred_startup)
@@ -539,7 +550,8 @@ endif()
 
 # The window a player starts (runtime/launcher/launcher.cpp): installation, options, the first-run build of the game
 # module, then the game. It holds no game code and needs no generated shards.
-add_executable(sacred-launcher runtime/launcher/launcher.cpp runtime/launcher/settings.cpp)
+add_executable(sacred-launcher runtime/launcher/launcher.cpp runtime/launcher/settings.cpp
+    runtime/launcher/languages.cpp)
 target_link_libraries(sacred-launcher PRIVATE sacred_window sacred_process)
 target_compile_options(sacred-launcher PRIVATE -Wall -Wextra -Werror ${SACRED_RUNTIME_OPT})
 if(SACRED_RELOCATABLE)

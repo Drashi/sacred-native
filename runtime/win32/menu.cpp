@@ -33,6 +33,10 @@ Menu::~Menu() {
     for (const auto& bitmap : bitmaps_) {
         control_.heap.free(bitmap.second.data);
     }
+
+    if (localized_resource_) {
+        control_.heap.free(localized_resource_);
+    }
 }
 
 uint32_t Menu::native_window(uint32_t window) const {
@@ -1111,8 +1115,41 @@ void Menu::bind() {
 
             uint32_t rva = c.memory.load32(handle), size = c.memory.load32(handle + 4);
             uint32_t base = a[0] ? uint32_t(a[0]) : layout::exe;
+            if (resources_.count(handle)) {
+                return Result{handle, {}};
+            }
+
             c.memory.check(base + rva, size, Read);
-            resources_.insert_or_assign(handle, std::make_pair(base + rva, size));
+            uint32_t data = base + rva;
+            // Only the supported executable's text table is replaced; the PE directory and HRSRC stay intact.
+            if (files_ && base == layout::exe && a[1] == 107 && a[2] > 0xffff &&
+                std::any_of(loader_.modules().begin(), loader_.modules().end(), [](const Module& module) {
+                    return module.base == layout::exe && module.hash == sacred_modules[0].sha256;
+                })) {
+                std::string type = ansi(uint32_t(a[2]));
+                for (char& ch : type) {
+                    if (ch >= 'A' && ch <= 'Z') {
+                        ch += 'a' - 'A';
+                    }
+                }
+
+                if (type == "binary" && size <= localization_size_limit) {
+                    std::vector<uint8_t> embedded(size);
+                    c.memory.read(data, embedded.data(), embedded.size());
+                    const auto bytes = load_localization(*files_, localization_, embedded);
+                    if (!bytes.empty()) {
+                        localized_resource_ = c.heap.allocate(uint32_t(bytes.size()));
+                        c.memory.write(localized_resource_, bytes.data(), bytes.size());
+                        data = localized_resource_;
+                        size = uint32_t(bytes.size());
+                        if (localization_.log) {
+                            localization_.log("LOCALIZATION external text loaded into guest memory");
+                        }
+                    }
+                }
+            }
+
+            resources_.emplace(handle, std::make_pair(data, size));
             return Result{handle, {}};
         },
         "kernel32.dll!FindResourceA");

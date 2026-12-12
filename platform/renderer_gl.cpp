@@ -301,9 +301,17 @@ class GlRenderer final : public Renderer {
 #endif
 
     std::vector<float> ground_pixels_;
+    // What the texture holds: every batch of a frame carries the frame's lights (a frame takes a few dozen
+    // batches), and the same lights often stay for many frames, so they go to the texture only when they change.
+    std::vector<uint8_t> ground_sent_ramp_;
+    std::vector<int32_t> ground_sent_lights_;
     void ground_light_upload(const GroundLight& light) {
         if (light.ramp.size() != 256 * 3 || light.lights.size() % 3 || light.lights.size() > 1024 * 3) {
             throw GuestFault("invalid ground light");
+        }
+
+        if (ground_light_ && light.ramp == ground_sent_ramp_ && light.lights == ground_sent_lights_) {
+            return;
         }
 
         const size_t count = light.lights.size() / 3, rows = 1 + (count + 255) / 256;
@@ -337,6 +345,8 @@ class GlRenderer final : public Renderer {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, GLsizei(rows), GL_RGBA, GL_FLOAT, ground_pixels_.data());
         glActiveTexture(GL_TEXTURE0);
         applied_.unit = GL_TEXTURE0;
+        ground_sent_ramp_ = light.ramp;
+        ground_sent_lights_ = light.lights;
     }
 
     void quad_index_room(uint32_t quads) {

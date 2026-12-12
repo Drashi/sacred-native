@@ -250,6 +250,24 @@ void import_languages() {
 int main() {
     installed_languages();
     import_languages();
+    {
+        namespace fs = std::filesystem;
+        const fs::path directory = "build/tests/launcher/save";
+        fs::remove_all(directory);
+        fs::create_directories(directory / "Settings.cfg");
+        std::ofstream(directory / "Settings.cfg/keep") << "existing data";
+        SettingsFile file;
+        file.set("LANGUAGE", "IT");
+        check(!file.save(directory / "Settings.cfg"), "failed settings rename is reported even when cleanup succeeds");
+        check(fs::exists(directory / "Settings.cfg/keep"), "failed settings save preserves the existing destination");
+        check(!fs::exists(directory / "Settings.cfg.launcher-tmp"), "failed rename cleans up the temporary file");
+        fs::remove_all(directory / "Settings.cfg");
+        check(file.save(directory / "Settings.cfg"), "settings save succeeds after the destination is repaired");
+        SettingsFile back;
+        check(back.load(directory / "Settings.cfg") && back.get("LANGUAGE") == "IT", "saved settings read back");
+        fs::remove_all(directory);
+    }
+
     { // set() replaces in place, drops duplicates, inserts new keys in sorted order, removes on ""
         SettingsFile file;
         file.parse("AUTOSAVE : 0\r\nFPS_LIMIT : 90\r\nSOUND : 1\r\nFPS_LIMIT : 100\r\n");

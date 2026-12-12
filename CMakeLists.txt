@@ -138,6 +138,8 @@ if(EXISTS "${SACRED_PYTHON}")
     # Translation recipe: the export's listing without the game's bytes (tools/lift/recipe.py).
     add_test(NAME lift_recipe COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_recipe.py")
+    add_test(NAME launcher_module_stamp COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher/test_build_game.py")
     # The translator's own PE reader against pefile (third_party/recomp-kit/tools/recomp/pe.py).
     add_test(NAME lift_pe_reader COMMAND ${CMAKE_COMMAND} -E env "SACRED_ASSETS=${SACRED_ASSETS}"
         "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_pe.py")
@@ -396,6 +398,13 @@ target_include_directories(sacred_startup SYSTEM PRIVATE third_party/minimp3 thi
 target_link_libraries(sacred_startup PUBLIC sacred_window sacred_movie)
 target_link_libraries(sacred_startup PUBLIC sacred_control)
 target_compile_options(sacred_startup PRIVATE -Wall -Wextra -Werror ${SACRED_RUNTIME_OPT} -g1)
+
+add_executable(wav_header_tests tests/menu/wav_tests.cpp runtime/miles/wav.cpp)
+target_include_directories(wav_header_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(wav_header_tests SYSTEM PRIVATE third_party/dr_libs)
+target_compile_options(wav_header_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
+add_test(NAME audio_wav_header COMMAND wav_header_tests)
+set_tests_properties(audio_wav_header PROPERTIES TIMEOUT 10)
 
 add_executable(menu_tests tests/menu/menu_tests.cpp)
 target_link_libraries(menu_tests PRIVATE sacred_startup)

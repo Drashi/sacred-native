@@ -5,15 +5,15 @@
 # Env: JOBS, DIST_BUILD_DIR (default build/dist), SACRED_FFMPEG_PREFIX (default build/ffmpeg/prefix),
 #      SACRED_MACOS_DEPS (default build/macos-deps/prefix),
 #      RECIPE (a recipe other than the committed data/recipe.json.gz; local trials only, with BUNDLE_ALLOW_DIRTY=1),
-#      BUNDLE_ZIG=0 (leave the fallback compiler out: the player then needs Xcode's command line tools),
+#      BUNDLE_ZIG=1 (include the fallback compiler for offline first-start setup),
 #      SACRED_VERSION (the app's version; default: the latest tag v*),
 #      BUNDLE_REQUIRE_ICON_COMPOSER=1 (fail instead of falling back to the round icon when actool cannot compile the
 #      Icon Composer icon; the default under CI, where CI=true).
 #
 # The same scheme as the Linux bundle (make_bundle.sh): no code and no data of the game. The runtime (sacred-native,
 # built with SACRED_GAME_MODULE), the launcher window (sacred-launcher), the translator with its recipe and headers
-# (source/), the Python it runs on (python/: the standard library only) and Zig for Macs without Xcode's command line
-# tools (zig/); the launcher builds the game module (libsacred_game.dylib) from the player's own files on the first
+# (source/), the Python it runs on (python/: the standard library only) and optionally an offline Zig (zig/).
+# Normally Zig is downloaded only when needed. The launcher builds the game module (libsacred_game.dylib) on first
 # Play, with the system's clang when there is one.
 #
 # Layout of the app: Contents/MacOS holds the executables (sacred-launcher, which the app starts, sacred-native, and
@@ -22,7 +22,7 @@
 # (source/, python/, zig/, menu-backgrounds/, icons/, tools/, licenses/, README.md) and the app icon, made from the
 # project's logo (data/icons/sacred-native-1024.png); the windows and the Dock show the same logo
 # (icons/sacred-native-512.png, platform/app_icon.h). Nothing is ever written into the app. Every Mach-O file (the
-# bundled Python and Zig too) and then the app are signed ad hoc.
+# bundled Python and optional Zig too) and then the app are signed ad hoc.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -47,9 +47,6 @@ if [ ! -s "$recipe" ]; then
 fi
 
 # Pinned third-party tools that travel in the bundle (official release archives, checked by SHA-256).
-zig_version=0.17.1
-zig_url=https://ziglang.org/download/$zig_version/zig-aarch64-macos-$zig_version.tar.xz
-zig_sha=75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 python_release=https://github.com/astral-sh/python-build-standalone/releases/download/20261026
 python_url="$python_release/cpython-3.13.18%2B20261026-aarch64-apple-darwin-install_only_stripped.tar.gz"
 python_sha=8392b6ea51d94391befb2c31ebe75463f045d0b69dfcf5e1bb3234e1f5fa3405
@@ -152,6 +149,7 @@ src="$out/source"
 bundle_stage "$src" tools/lift/generate.py tools/lift/recipe.py tools/lift/resolution.py \
       tools/lift/resolution_sites.json \
       tools/lift/x87_fast.py tools/lift/promote.py tools/launcher/build_game.py \
+      tools/launcher/toolchain.py data/toolchains.json \
       third_party/recomp-kit/tools/game_config.py ':(glob)third_party/recomp-kit/tools/recomp/*.py' \
       ':(glob)third_party/recomp-kit/runtime/*.h' ':(glob)runtime/cpu/*.h' runtime/modules/game_module.h \
       runtime/modules/resolution_table.h runtime/sacred/native.c runtime/sacred/tile_row.c runtime/granny/native.c \
@@ -167,7 +165,7 @@ py="$out/python" pylib="$out/python/lib/python3.13"
 rm -rf "$py/include" "$py/share" "$py"/lib/{pkgconfig,itcl*,tcl*,tk*,thread*,libtcl*,libtk*,libpython*} \
        "$py"/bin/{idle*,pip*,pydoc*,python3*-config} \
        "$pylib"/{site-packages,ensurepip,idlelib,tkinter,turtledemo,turtle.py,pydoc_data,venv,test,unittest/test} \
-       "$pylib"/{lib2to3,__phello__,_pyrepl,config-3.13-*,sqlite3,curses,dbm,xmlrpc,wsgiref,http,email,mailbox.py} \
+       "$pylib"/{lib2to3,__phello__,_pyrepl,config-3.13-*,sqlite3,curses,dbm,xmlrpc,wsgiref,mailbox.py} \
        "$pylib"/lib-dynload/{_tkinter,_dbm,_curses,_curses_panel}*
 find "$py" -name '__pycache__' -prune -exec rm -rf {} +
 mkdir -p "$pylib/site-packages"
@@ -175,30 +173,22 @@ mkdir -p "$pylib/site-packages"
 import sys
 root = sys.argv[1]
 sys.path[:0] = [root + "/tools/lift", root + "/tools/launcher", root + "/third_party/recomp-kit/tools/recomp"]
-import generate, build_game, translate, pe, x86dec  # noqa: F401
+import generate, build_game, toolchain, translate, pe, x86dec, ssl, urllib.request  # noqa: F401
 PY
 # The C compiler for Macs without Xcode's command line tools: only what compiling and linking C for macOS needs
 # (Darwin headers and libSystem stubs, clang's headers, compiler_rt and the std it is built from), plus the glibc
 # headers and stubs of Linux ARM64 for the handheld export (sacred-gold --export-handheld, about 15 MB).
-if [ "${BUNDLE_ZIG:-1}" != 0 ]; then
-zig_archive="$(fetch "$zig_url" "$zig_sha")"
-mkdir -p "$out/zig" && tar -C "$out/zig" --strip-components=1 -xJf "$zig_archive"
-for d in "$out"/zig/lib/libc/include/*; do
-    case "${d##*/}" in any-darwin-any | aarch64-linux-gnu | aarch64-linux-any | any-linux-any | generic-glibc) ;;
-        *) rm -rf "$d" ;; esac
-done
-
-rm -rf "$out"/zig/lib/libc/{mingw,musl,wasi,freebsd,netbsd,openbsd} \
-       "$out"/zig/lib/{libtsan,libcxx,libcxxabi,docs,build-web,lldb,init} "$out/zig/doc"
-zig_check="$build/zig-check"
-mkdir -p "$zig_check"
-printf 'extern int helper(int);\nint f(int x) { return helper(x) + 1; }\n' > "$zig_check/t.c"
-ZIG_GLOBAL_CACHE_DIR="$zig_check/cache" ZIG_LOCAL_CACHE_DIR="$zig_check/cache" \
-    "$out/zig/zig" cc -O1 -fPIC -dynamiclib -undefined dynamic_lookup "$zig_check/t.c" -o "$zig_check/t.dylib" ||
-    { echo "the bundled zig cannot build a dylib" >&2; exit 1; }
-ZIG_GLOBAL_CACHE_DIR="$zig_check/cache" ZIG_LOCAL_CACHE_DIR="$zig_check/cache" \
-    "$out/zig/zig" cc -target aarch64-linux-gnu.2.35 -O1 -fPIC -shared "$zig_check/t.c" -o "$zig_check/t.so" ||
-    { echo "the bundled zig cannot build an aarch64 Linux library (handheld export)" >&2; exit 1; }
+if [ "${BUNDLE_ZIG:-0}" = 1 ]; then
+    zig_program=$("$py/bin/python3" -I -B "$src/tools/launcher/toolchain.py" --cache "$tools/toolchains")
+    cp -R "$(dirname "$zig_program")" "$out/zig"
+    zig_version=$("$out/zig/zig" version)
+    zig_check="$build/zig-check"
+    mkdir -p "$zig_check"
+    printf 'extern int helper(int);\nint f(int x) { return helper(x) + 1; }\n' > "$zig_check/t.c"
+    ZIG_GLOBAL_CACHE_DIR="$zig_check/cache" ZIG_LOCAL_CACHE_DIR="$zig_check/cache" \
+        "$out/zig/zig" cc -O1 -fPIC -dynamiclib -undefined dynamic_lookup "$zig_check/t.c" -o "$zig_check/t.dylib"
+    ZIG_GLOBAL_CACHE_DIR="$zig_check/cache" ZIG_LOCAL_CACHE_DIR="$zig_check/cache" \
+        "$out/zig/zig" cc -target aarch64-linux-gnu.2.35 -O1 -fPIC -shared "$zig_check/t.c" -o "$zig_check/t.so"
 fi
 
 # Self-containment: no absolute paths outside the OS in any load command, and dyld resolves everything.
@@ -387,7 +377,9 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 
 # Signing: every Mach-O file of the bundled Python and Zig (the executables and libraries were signed above), then
 # the app, which seals everything in it: nothing may change inside the app afterwards.
-find "$out/python" "$out/zig" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) 2>/dev/null |
+sign_roots=("$out/python")
+[ ! -d "$out/zig" ] || sign_roots+=("$out/zig")
+find "${sign_roots[@]}" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) 2>/dev/null |
     while IFS= read -r f; do
         case "$(file -b "$f")" in Mach-O*) codesign --force --sign - "$f" ;; esac
     done

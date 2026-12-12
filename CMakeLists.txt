@@ -140,6 +140,8 @@ if(EXISTS "${SACRED_PYTHON}")
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_recipe.py")
     add_test(NAME launcher_module_stamp COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher/test_build_game.py")
+    add_test(NAME launcher_toolchain COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher/test_toolchain.py")
     # The translator's own PE reader against pefile (third_party/recomp-kit/tools/recomp/pe.py).
     add_test(NAME lift_pe_reader COMMAND ${CMAKE_COMMAND} -E env "SACRED_ASSETS=${SACRED_ASSETS}"
         "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_pe.py")

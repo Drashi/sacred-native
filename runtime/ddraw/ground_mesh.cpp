@@ -65,6 +65,7 @@ struct GroundMesh::Group {
     uint32_t mesh = 0;
     uint32_t uploaded = 0; // quads in the mesh
     uint8_t clamp[2] = {3, 3};
+    float min_x = 0, min_y = 0, max_x = 0, max_y = 0; // bounds in the sector's own space, as SectorCache's
 };
 struct GroundMesh::SectorCache {
     SectorId id;
@@ -345,6 +346,15 @@ GroundMesh::Build GroundMesh::build_tile(Control& control, SectorCache& cache, i
                 }
             }
 
+            if (g.vertices.empty()) {
+                g.min_x = g.max_x = x[i];
+                g.min_y = g.max_y = y[i];
+            }
+
+            g.min_x = std::min(g.min_x, x[i]);
+            g.max_x = std::max(g.max_x, x[i]);
+            g.min_y = std::min(g.min_y, y[i]);
+            g.max_y = std::max(g.max_y, y[i]);
             g.vertices.push_back(v);
             if (!cache.any) {
                 cache.min_x = cache.max_x = x[i];
@@ -656,9 +666,14 @@ void GroundMesh::draw_ground(Control& control, uint32_t device_pointer) {
             continue;
         }
 
+        // A group wholly off screen is left out too (a sector's groups of one texture often lie in one corner of
+        // it), with the margin of a pixel or two for the rounding of the vertex shader's transform.
         const SectorCache& cache = *slots_[s];
+        const float margin = 2.0f;
         for (const Group& group : cache.groups) {
-            if (group.uploaded) {
+            if (group.uploaded && (group.max_x + slot_x[s]) * scale >= -margin &&
+                (group.min_x + slot_x[s]) * scale <= width + margin && (group.max_y + slot_y[s]) * scale >= -margin &&
+                (group.min_y + slot_y[s]) * scale <= height + margin) {
                 entries.push_back({&group, slot_x[s] - cache.shift_x, slot_y[s] - cache.shift_y});
             }
         }

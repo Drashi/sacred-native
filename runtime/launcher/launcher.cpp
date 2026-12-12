@@ -35,6 +35,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <vector>
 
@@ -566,14 +567,7 @@ public:
             }
             cache_.clear();
         }
-        const sacred::Font& font = style == Style::title     ? title_
-                                   : style == Style::page    ? page_
-                                   : style == Style::heading ? heading_
-                                   : style == Style::small   ? small_
-                                   : style == Style::button  ? button_
-                                   : style == Style::play    ? play_
-                                                             : body_;
-        const sacred::TextRun run = font.render(utf16(value.empty() ? " " : value));
+        const sacred::TextRun run = font(style).render(utf16(value.empty() ? " " : value));
         const int rw = std::max(1, run.width), rh = std::max(1, run.height);
         SDL_Texture* texture = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, rw, rh);
         std::vector<uint32_t> pixels(size_t(rw) * size_t(rh), 0);
@@ -587,11 +581,24 @@ public:
     }
     // Long texts lose their start ("...") to fit `max_width`; paths keep their informative end that way.
     std::string fit(const std::string& value, Style style, int max_width) {
+        if (max_width <= 0) {
+            return value;
+        }
+
+        const LayoutKey key{style, max_width, value};
+        if (const auto found = fitted_.find(key); found != fitted_.end()) {
+            return found->second;
+        }
+
+        if (fitted_.size() >= 256) {
+            fitted_.clear();
+        }
+
         std::string shown = value;
-        while (max_width > 0 && shown.size() > 4 && text(shown, style).w > max_width) {
+        while (shown.size() > 4 && width(shown, style) > max_width) {
             shown = "..." + shown.substr(4);
         }
-        return shown;
+        return fitted_[key] = shown;
     }
     int draw_text(const std::string& value, int x, int y, SDL_Color color, Style style = Style::body,
                   int max_width = 0) {
@@ -607,13 +614,22 @@ public:
         draw_text(value, rect.x + (rect.w - t.w) / 2, rect.y + (rect.h - t.h) / 2, color, style);
     }
     // Words of `value` broken into lines no wider than `width`.
-    std::vector<std::string> wrap(const std::string& value, int width, Style style) {
+    const std::vector<std::string>& wrap(const std::string& value, int max_width, Style style) {
+        const LayoutKey key{style, max_width, value};
+        if (const auto found = wrapped_.find(key); found != wrapped_.end()) {
+            return found->second;
+        }
+
+        if (wrapped_.size() >= 256) {
+            wrapped_.clear();
+        }
+
         std::vector<std::string> lines;
         std::istringstream words(value);
         std::string line;
         for (std::string word; words >> word;) {
             const std::string longer = line.empty() ? word : line + " " + word;
-            if (!line.empty() && text(longer, style).w > width) {
+            if (!line.empty() && width(longer, style) > max_width) {
                 lines.push_back(line);
                 line = word;
             } else {
@@ -623,7 +639,7 @@ public:
         if (!line.empty()) {
             lines.push_back(line);
         }
-        return lines;
+        return wrapped_[key] = std::move(lines);
     }
     int draw_wrapped(const std::string& value, int x, int y, int width, SDL_Color color, Style style, int step) {
         int lines = 0;
@@ -816,6 +832,21 @@ public:
     }
 
 private:
+    const sacred::Font& font(Style style) const {
+        return style == Style::title     ? title_
+               : style == Style::page    ? page_
+               : style == Style::heading ? heading_
+               : style == Style::small   ? small_
+               : style == Style::button  ? button_
+               : style == Style::play    ? play_
+                                         : body_;
+    }
+    // Layout only needs metrics. Rasterize and upload a texture only when the complete line is drawn.
+    int width(const std::string& value, Style style) const {
+        const auto size = font(style).measure(utf16(value.empty() ? " " : value));
+        return int(std::ceil(float(size.first) / scale_));
+    }
+
     struct Rgba {
         float r, g, b, a;
     };
@@ -872,6 +903,9 @@ private:
     float scale_;
     sacred::Font body_, small_, heading_, title_, page_, button_, play_;
     std::map<std::string, Text> cache_;
+    using LayoutKey = std::tuple<Style, int, std::string>;
+    std::map<LayoutKey, std::string> fitted_;
+    std::map<LayoutKey, std::vector<std::string>> wrapped_;
     std::map<std::string, SDL_Texture*> shapes_;
 };
 
@@ -979,6 +1013,9 @@ int main(int, char** argv) {
         std::fprintf(stderr, "sacred-launcher: %s\n", SDL_GetError());
         return 1;
     }
+    SDL_RendererInfo renderer_info{};
+    const bool vsync =
+        SDL_GetRendererInfo(renderer, &renderer_info) == 0 && (renderer_info.flags & SDL_RENDERER_PRESENTVSYNC);
     SDL_RenderSetLogicalSize(renderer, W, H);
     float scale = 1;
     {
@@ -1019,7 +1056,8 @@ int main(int, char** argv) {
     Build build;
     enum class Page { play, settings } page = Page::play;
     bool editing = false, launch = false, quit = false;
-    int scroll = 0, content_height = 0;
+    double scroll = 0;
+    int content_height = 0;
     std::string typed = config.game;
     // For checks without a person: SACRED_LAUNCHER_PAGE=settings opens that page, SACRED_LAUNCHER_SCROLL=N scrolls
     // it, SACRED_LAUNCHER_CLICKS="X,Y X,Y ..." clicks there (window coordinates, one per frame from the third) and
@@ -1056,8 +1094,10 @@ int main(int, char** argv) {
     const int left = side + 24, right = W - 24;   // the page's content
     const SDL_Rect list{side, 88, W - side, 446}; // the settings page's scrolled area
     while (!quit && !launch) {
+        const Uint64 frame_start = SDL_GetTicks64();
         ui->clicked = false;
-        int wheel = 0;
+        double wheel = 0;
+        int keyboard_scroll = 0;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
@@ -1065,7 +1105,8 @@ int main(int, char** argv) {
             } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
                 ui->clicked = true;
             } else if (event.type == SDL_MOUSEWHEEL) {
-                wheel += event.wheel.y;
+                // Preserve fractional trackpad motion and the OS's natural-scrolling direction.
+                wheel += event.wheel.preciseY != 0 ? event.wheel.preciseY : event.wheel.y;
             } else if (editing && event.type == SDL_TEXTINPUT) {
                 typed += event.text.text;
             } else if (editing && event.type == SDL_KEYDOWN) {
@@ -1084,10 +1125,18 @@ int main(int, char** argv) {
                     typed = config.game;
                 }
             } else if (!editing && event.type == SDL_KEYDOWN && page == Page::settings) {
-                if (event.key.keysym.sym == SDLK_DOWN || event.key.keysym.sym == SDLK_PAGEDOWN) {
-                    wheel -= 3;
-                } else if (event.key.keysym.sym == SDLK_UP || event.key.keysym.sym == SDLK_PAGEUP) {
-                    wheel += 3;
+                if (event.key.keysym.sym == SDLK_DOWN) {
+                    keyboard_scroll += 40;
+                } else if (event.key.keysym.sym == SDLK_UP) {
+                    keyboard_scroll -= 40;
+                } else if (event.key.keysym.sym == SDLK_PAGEDOWN) {
+                    keyboard_scroll += list.h - 40;
+                } else if (event.key.keysym.sym == SDLK_PAGEUP) {
+                    keyboard_scroll -= list.h - 40;
+                } else if (event.key.keysym.sym == SDLK_HOME) {
+                    scroll = 0;
+                } else if (event.key.keysym.sym == SDLK_END) {
+                    scroll = std::max(0, content_height - list.h);
                 } else if (event.key.keysym.sym == SDLK_ESCAPE) {
                     page = Page::play;
                 }
@@ -1276,14 +1325,18 @@ int main(int, char** argv) {
             ui->draw_text("Written to the game's Settings.cfg as soon as you change them.", left, 58, colors.dim,
                           Style::small);
             const int max_scroll = std::max(0, content_height - list.h);
-            scroll -= wheel * 40;
-            if (content_height) {
-                scroll = std::clamp(scroll, 0, max_scroll); // known from the second frame on
+            scroll += keyboard_scroll;
+            if (ui->inside(list)) {
+                scroll -= wheel * 40;
             }
+            if (content_height) {
+                scroll = std::clamp(scroll, 0.0, double(max_scroll)); // known from the second frame on
+            }
+            const int scroll_offset = int(std::lround(scroll));
             SDL_RenderSetClipRect(renderer, &list);
             ui->clip = list;
             const int label_x = left, control_w = 196, control_x = right - control_w, help_w = control_x - 20 - left;
-            int y = list.y + 8 - scroll;
+            int y = list.y + 8 - scroll_offset;
             auto heading = [&](Section section) {
                 static const Icon icons[] = {Icon::monitor, Icon::eye, Icon::picture, Icon::shield, Icon::info};
                 y += 6;
@@ -1460,12 +1513,12 @@ int main(int, char** argv) {
             option_row("SHARED_STASH");
             option_row("FIX_BUGS");
             option_row("GAMEPAD");
-            content_height = y + scroll - list.y;
+            content_height = y + scroll_offset - list.y;
             SDL_RenderSetClipRect(renderer, nullptr);
             ui->clip = {0, 0, W, H};
             if (max_scroll > 0) { // where the list stands
                 const int bar_h = std::max(30, list.h * list.h / content_height);
-                const int bar_y = list.y + (list.h - bar_h) * scroll / max_scroll;
+                const int bar_y = list.y + int(std::lround((list.h - bar_h) * scroll / max_scroll));
                 ui->panel({W - 10, list.y + 4, 4, list.h - 8}, 2, colors.track, colors.track, colors.track, 0);
                 ui->panel({W - 10, bar_y + 4, 4, bar_h - 8}, 2, colors.stone, colors.stone, colors.stone, 0);
             }
@@ -1534,7 +1587,13 @@ int main(int, char** argv) {
             quit = true;
         }
         SDL_RenderPresent(renderer);
-        SDL_Delay(busy ? 30 : 15);
+        // VSync already paces the renderer. Only cap the software/non-VSync fallback, including drawing time.
+        if (!vsync) {
+            const Uint64 elapsed = SDL_GetTicks64() - frame_start;
+            if (elapsed < 16) {
+                SDL_Delay(Uint32(16 - elapsed));
+            }
+        }
     }
     std::string module_path;
     {

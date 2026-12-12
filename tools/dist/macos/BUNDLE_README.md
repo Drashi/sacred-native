@@ -20,6 +20,12 @@ Sacred look, render scale, HD textures), each with a line on what it does; a cha
 `Settings.cfg` at once. A new profile starts fullscreen at the display's size, at the display's refresh rate, with
 render scale 2x and HD textures 2x.
 
+The Language section has independent text and voice choices. **Default** keeps embedded English text or installed
+voices respectively. Use **Add...** to import a translated `global.res` or `sound.pak`. Choose its language and press
+Import; Sacred Native validates and keeps a private copy in the profile, asks before replacing an existing pack, and
+selects it. No manual copying into the game or app is needed. Restart the game after changing a language.
+The app does not include or download translations.
+
 No code of the game is part of this download either: the first start (and the first after an update) translates the
 game from your own `Sacred.exe`, `granny.dll` and `tincat2.dll` with the bundled translator (`source/`, `python/`)
 and the system's clang (Xcode's command line tools), or the bundled Zig when they are missing; about three minutes on

@@ -15,6 +15,7 @@
 #include "platform/font.h"
 #include "platform/digest.h"
 #include "platform/app_icon.h"
+#include "platform/file_picker.h"
 #include "runtime/launcher/settings.h"
 #include "runtime/process/loader.h"
 #include <SDL.h>
@@ -244,10 +245,24 @@ struct Choices {
     std::map<std::string, std::string> values;
     ScreenSize size;
 };
+
+bool confirm_language_replacement(SDL_Window* window, const std::string& message) {
+    const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Cancel"},
+        {0, 1, "Replace"}};
+    const SDL_MessageBoxData dialog = {
+        SDL_MESSAGEBOX_WARNING, window, "Replace language pack?", message.c_str(), 2, buttons, nullptr};
+    int selected = 0;
+    return SDL_ShowMessageBox(&dialog, &selected) == 0 && selected == 1;
+}
+
 Choices read_choices(const SettingsFile& file, const Config& config) {
     Choices choices;
     for (const auto& option : options()) {
         choices.values[option.key] = file.get(option.key);
+        if (option.index_of(choices.values[option.key]) == 0 && !option.choices.front().value.empty()) {
+            choices.values[option.key] = option.choices.front().value;
+        }
     }
     choices.size = read_screen_size(file, config.fit);
     return choices;
@@ -991,10 +1006,11 @@ int main(int, char** argv) {
         save_config(profile, config);
         if (!seed_settings(settings, config.game, problem.empty())) {
             saved_note = "Saved when you first press Play.";
-            return;
+            return false;
         }
-        saved_note = write_choices(settings, choices, pictures) ? "Saved to " + settings.string()
-                                                                : "Cannot write " + settings.string();
+        const bool saved = write_choices(settings, choices, pictures);
+        saved_note = saved ? "Saved to " + settings.string() : "Cannot write " + settings.string();
+        return saved;
     };
     saved_note = fs::exists(settings) ? "Saved to " + settings.string() : "Saved when you first press Play.";
 
@@ -1024,6 +1040,17 @@ int main(int, char** argv) {
     }
     int frames = 0;
     std::string ui_game = config.game;
+    auto languages = installed_language_choices(config.game, profile);
+    auto visible_option = [&](const std::string& key) {
+        Option option = *find_option(key);
+        if (key == "LANGUAGE") {
+            option.choices = languages.text;
+        } else if (key == "AUDIO_LANGUAGE") {
+            option.choices = languages.voices;
+        }
+
+        return option;
+    };
     const int left = side + 24, right = W - 24;   // the page's content
     const SDL_Rect list{side, 88, W - side, 446}; // the settings page's scrolled area
     while (!quit && !launch) {
@@ -1078,6 +1105,7 @@ int main(int, char** argv) {
         }
         if (config.game != ui_game) { // another installation: the name's font may now be there (or gone)
             ui_game = config.game;
+            languages = installed_language_choices(config.game, profile);
             if (const std::string font = carolingia(config.game); font != name_font) {
                 try {
                     auto remade = std::make_unique<Ui>(renderer, scale, font);
@@ -1103,6 +1131,7 @@ int main(int, char** argv) {
         }
         if (ui->tab({16, 292, side - 32, 40}, "Settings", Icon::gear, page == Page::settings, !busy)) {
             page = Page::settings;
+            languages = installed_language_choices(config.game, profile);
             editing = false;
             SDL_StopTextInput();
         }
@@ -1155,7 +1184,14 @@ int main(int, char** argv) {
             card = {left - 8, card.y + card.h + 14, right - left + 16, 0};
             SettingsFile shown;
             for (const auto& entry : choices.values) {
-                shown.set(entry.first, entry.second);
+                if (entry.first == "LANGUAGE" || entry.first == "AUDIO_LANGUAGE") {
+                    const auto option = visible_option(entry.first);
+                    shown.set(entry.first, option.index_of(entry.second) < option.choices.size()
+                                               ? entry.second
+                                               : option.choices.front().value);
+                } else {
+                    shown.set(entry.first, entry.second);
+                }
             }
             const std::vector<std::string> items = summary_items(summary(shown, choices.size, config.fullscreen));
             { // the chips' height first, for the card behind them
@@ -1174,6 +1210,7 @@ int main(int, char** argv) {
             ui->draw_text("Settings", left + 34, card.y + 16, colors.ink, Style::heading);
             if (ui->button({right - 8 - 96, card.y + 11, 96, 28}, "Change", !busy)) {
                 page = Page::settings;
+                languages = installed_language_choices(config.game, profile);
             }
             int x = left + 8, y = card.y + 52;
             for (const auto& item : items) {
@@ -1243,7 +1280,7 @@ int main(int, char** argv) {
             const int label_x = left, control_w = 196, control_x = right - control_w, help_w = control_x - 20 - left;
             int y = list.y + 8 - scroll;
             auto heading = [&](Section section) {
-                static const Icon icons[] = {Icon::monitor, Icon::eye, Icon::picture, Icon::shield};
+                static const Icon icons[] = {Icon::monitor, Icon::eye, Icon::picture, Icon::shield, Icon::info};
                 y += 6;
                 ui->icon(icons[int(section)], label_x, y, 18, colors.gold);
                 ui->draw_text(section_title(section), label_x + 26, y, colors.gold, Style::heading);
@@ -1253,36 +1290,119 @@ int main(int, char** argv) {
             };
             // One row: its title and help on the left, its control on the right; `warning` under the help.
             auto row = [&](const std::string& title, const std::string& help, const std::string& warning,
-                           const std::function<void(int)>& control) {
+                           const std::function<void(int)>& control, bool compatible = false, bool language = false) {
                 ui->draw_text(title, label_x, y, colors.ink);
-                int height = 22 + ui->draw_wrapped(help, label_x, y + 22, help_w, colors.dim, Style::small, 17);
+                const int start = language ? 40 : 22;
+                int height = start + ui->draw_wrapped(help, label_x, y + start, language ? right - left : help_w,
+                                                      colors.dim, Style::small, 17);
                 if (!warning.empty()) {
-                    height +=
-                        ui->draw_wrapped(warning, label_x, y + height + 2, help_w, colors.warn, Style::small, 17) + 2;
+                    height += ui->draw_wrapped(warning, label_x, y + height + 2, help_w,
+                                               compatible ? colors.good : colors.warn, Style::small, 17) +
+                              2;
                 }
                 control(y + 2);
                 y += std::max(height, 34) + 18;
             };
-            // A row for one of options(): its choices plus the file's value when that is none of them.
+            // Language choices come from installed files; unavailable configured codes show their fallback.
             auto option_row = [&](const std::string& key, const std::string& warning = "") {
-                const Option& option = *find_option(key);
+                const Option option = visible_option(key);
                 std::vector<Choice> list_of = option.choices;
                 const std::string value = choices.values[key];
                 size_t index = option.index_of(value);
+                bool unavailable = false;
+                std::string note = warning;
                 if (index == list_of.size()) {
-                    list_of.push_back({value, value + " (from Settings.cfg)"});
-                }
-                row(option.title, option.help, warning, [&](int top) {
-                    const bool changed = index != option.index_of(option.recommended);
-                    const int delta =
-                        ui->selector({control_x, top, control_w, 32}, list_of[index].label, !busy, changed);
-                    if (delta) {
-                        choices.values[key] = list_of[size_t(step(int(index), delta, int(list_of.size())))].value;
-                        persist();
+                    if (option.section == Section::language) {
+                        unavailable = true;
+                        index = 0;
+                        note = "The selected language pack is unavailable. Using the fallback shown here.";
+                    } else {
+                        list_of.push_back({value, value + " (from Settings.cfg)"});
                     }
-                });
+                }
+                bool compatible = false;
+                if (option.section == Section::language) {
+                    const bool text = key == "LANGUAGE";
+                    compatible = !unavailable &&
+                                 (index > 0 || (text ? languages.embedded_valid : languages.installed_audio_valid));
+                    if (compatible) {
+                        note = "Compatible " + std::string(text ? "text package." : "sound archive.");
+                    }
+
+                    const auto& errors = text ? languages.text_errors : languages.voice_errors;
+                    for (const auto& issue : errors) {
+                        if (!note.empty()) {
+                            note += " ";
+                        }
+
+                        note += "Rejected " + (issue.first.empty() ? std::string("installed audio") : issue.first) +
+                                ": " + issue.second + ".";
+                        compatible = false;
+                    }
+                }
+                row(
+                    option.title, option.help, note,
+                    [&](int top) {
+                        const bool language = option.section == Section::language;
+                        const bool changed = unavailable || index != option.index_of(option.recommended);
+                        const int selector_x = language ? control_x - 80 : control_x;
+                        const int delta = ui->selector({selector_x, top, control_w, 32}, list_of[index].label,
+                                                       !busy && (list_of.size() > 1 || unavailable), changed);
+                        if (delta) {
+                            choices.values[key] = list_of[size_t(step(int(index), delta, int(list_of.size())))].value;
+                            persist();
+                        }
+
+                        if (language && ui->button({right - 72, top, 72, 32}, "Add...", !busy && problem.empty())) {
+                            editing = false;
+                            SDL_StopTextInput();
+                            const bool text = key == "LANGUAGE";
+                            const auto kind = text ? LanguagePackKind::text : LanguagePackKind::voices;
+                            sacred::FilePickerRequest request;
+                            request.title = text ? "Add text language" : "Add voice language";
+                            request.extension = text ? "res" : "pak";
+                            request.choice_label = "Language";
+                            request.directory = fs::path(config.game) / (text ? "scripts" : "PAK");
+                            for (const auto& name : language_names()) {
+                                request.choices.emplace_back(name.value, name.label);
+                            }
+
+                            const auto picked = sacred::pick_file(request);
+                            ui->clicked = false;
+                            if (!picked.error.empty()) {
+                                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Cannot open file chooser",
+                                                         picked.error.c_str(), window);
+                                return;
+                            }
+
+                            if (picked.file.empty()) {
+                                return;
+                            }
+
+                            auto result = import_language_pack(config.game, profile, picked.file, picked.choice, kind);
+                            if (result.needs_replace && confirm_language_replacement(window, result.message)) {
+                                result =
+                                    import_language_pack(config.game, profile, picked.file, picked.choice, kind, true);
+                            }
+
+                            if (result.imported) {
+                                languages = installed_language_choices(config.game, profile);
+                                choices.values[key] = result.value;
+                                if (persist()) {
+                                    saved_note = result.message;
+                                }
+                            } else if (!result.needs_replace) {
+                                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Cannot import language pack",
+                                                         result.message.c_str(), window);
+                            }
+                        }
+                    },
+                    compatible, option.section == Section::language);
             };
 
+            heading(Section::language);
+            option_row("LANGUAGE");
+            option_row("AUDIO_LANGUAGE");
             heading(Section::display);
             row("Display mode",
                 "Fullscreen covers the whole display with a borderless window. Alt+Enter (Option+Enter on macOS) "
@@ -1393,6 +1513,7 @@ int main(int, char** argv) {
                         shell_quote((source / "recipe.json.gz").string()) + " --out " +
                         shell_quote(module_dir.string()) + compilers);
         }
+
         if (!snapshot.empty() && ++frames == 3 + int(scripted.size())) {
             int ow, oh;
             SDL_GetRendererOutputSize(renderer, &ow, &oh);

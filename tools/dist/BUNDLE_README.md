@@ -24,6 +24,12 @@ render scale, HD textures), each with a line on what
 it does; a change is written into the profile's `Settings.cfg` at once. A new profile starts fullscreen at the
 display's size, at the display's refresh rate, with render scale 2x and HD textures 2x.
 
+The Language section has independent text and voice choices. **Default** keeps embedded English text or installed
+voices respectively. Use **Add...** to import a translated `global.res` or `sound.pak`. Choose its language and press
+Import; Sacred Native validates and keeps a private copy in the profile, asks before replacing an existing pack, and
+selects it. No manual copying into the game directory is needed. Restart the game after changing a language.
+The bundle does not include or download translations.
+
 **First start:** this download contains no code of the game either. The first time you press Play the launcher
 translates the game from your own `Sacred.exe`, `granny.dll` and `tincat2.dll` and compiles it (a few minutes, with a
 progress bar; about 5 minutes on 6 ARM cores). The result is kept in

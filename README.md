@@ -125,6 +125,16 @@ Alt+Enter (Option+Enter on macOS) switches between window and fullscreen while y
 
 All options are keys in the profile's `Settings.cfg` too; the bundle's `README.md` lists them.
 
+The launcher's Settings page has independent text and voice selectors, with **Default** and **Add...**.
+Import a `global.res` for text or a `sound.pak` for voices. The launcher
+validates and stores a private copy, asks before replacing an existing pack, and selects it without changing the
+other language. Translations are not included or downloaded automatically. Missing or incompatible packs fall back
+independently to embedded English text or installed voices. See
+[text and voice localization](docs/notes/localization.md) for usage, compatibility and format details.
+
+Preliminary macOS checks passed; thorough in-game validation, including existing saves and full text/voice coverage,
+is still pending.
+
 ## Building from source
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). In short, with the game installed:

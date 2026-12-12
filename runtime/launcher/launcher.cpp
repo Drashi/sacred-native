@@ -1,7 +1,7 @@
 // sacred-launcher: the window a player starts. It finds (or asks for) the Sacred Gold installation, checks that it is
 // the supported version, offers this project's options on a settings page (written straight into the profile's
 // Settings.cfg; settings.h says what each one is), builds the game module from the player's own files the first time
-// (tools/launcher/build_game.py: translator + bundled compiler, with a progress bar) and then starts the game through
+// (tools/launcher/build_game.py: translator + a C compiler, with a progress bar) and then starts the game through
 // the sacred-gold script. Nothing of the game is part of the download.
 //
 // Layout of the bundle it expects next to itself: sacred-gold, sacred-native, lib/, source/ (translator, recipe,
@@ -311,6 +311,7 @@ struct Build {
     std::mutex lock;
     std::string step = "", error, module;
     int done = 0, total = 0;
+    bool downloading = false;
     std::atomic<bool> running{false}, finished{false}, failed{false};
     std::thread worker;
 
@@ -329,6 +330,7 @@ struct Build {
                 if (line.rfind("STEP ", 0) == 0) {
                     const size_t space = line.find(' ', 5);
                     step = line.substr(space + 1);
+                    downloading = line.substr(5, space - 5) == "download";
                 } else if (line.rfind("PROGRESS ", 0) == 0) {
                     std::sscanf(line.c_str() + 9, "%d %d", &done, &total);
                 } else if (line.rfind("DONE ", 0) == 0) {
@@ -916,7 +918,7 @@ int main(int, char** argv) {
                                : fs::exists(resources / "python/bin/python3")
                                    ? (resources / "python/bin/python3").string()
                                    : "python3";
-    // Compilers in the order build_game.py tries them: the system's first, the bundled Zig after it.
+    // Prefer the system compiler, then an optional offline compiler. The builder downloads one only when needed.
     std::string compilers;
     if (!env("SACRED_LAUNCHER_CC").empty()) {
         compilers = " --cc " + shell_quote(env("SACRED_LAUNCHER_CC"));
@@ -1239,7 +1241,10 @@ int main(int, char** argv) {
                               left + 8, y + 14, build.failed ? colors.bad : colors.ink, Style::heading);
                 if (!build.failed) {
                     if (build.total) {
-                        const std::string count = std::to_string(build.done) + " / " + std::to_string(build.total);
+                        const std::string count =
+                            build.downloading ? std::to_string(build.done / (1024 * 1024)) + " / " +
+                                                    std::to_string(build.total / (1024 * 1024)) + " MiB"
+                                              : std::to_string(build.done) + " / " + std::to_string(build.total);
                         ui->draw_text(count, right - 8 - ui->text(count, Style::small).w, y + 16, colors.dim,
                                       Style::small);
                     }
@@ -1514,7 +1519,8 @@ int main(int, char** argv) {
             build.start(shell_quote(python) + " -B " + shell_quote((source / "tools/launcher/build_game.py").string()) +
                         " --assets " + shell_quote(config.game) + " --recipe " +
                         shell_quote((source / "recipe.json.gz").string()) + " --out " +
-                        shell_quote(module_dir.string()) + compilers);
+                        shell_quote(module_dir.string()) + " --toolchain-cache " +
+                        shell_quote((profile.parent_path() / "toolchains").string()) + compilers);
         }
 
         if (!snapshot.empty() && ++frames == 3 + int(scripted.size())) {

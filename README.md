@@ -62,7 +62,7 @@ Download the bundle for your system from the [releases page](https://github.com/
    ```
 
 3. Open **Sacred Native**. The compiler comes from Xcode's command line tools when they are installed, otherwise from
-   the bundled Zig.
+   Zig, downloaded automatically into the private profile cache when needed. No manual compiler installation is required.
 
 ### Linux (ARM64 and x86_64)
 

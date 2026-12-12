@@ -1346,17 +1346,19 @@ int main(int, char** argv) {
                 ui->fill({after, y + 10, right - after, 1}, colors.line);
                 y += 34;
             };
-            // One row: its title and help on the left, its control on the right; `warning` under the help.
+            // Title and help on the left, controls on the right. Language feedback belongs below its selector;
+            // other warnings stay with the help. Both columns contribute to the row's height.
             auto row = [&](const std::string& title, const std::string& help, const std::string& warning,
                            const std::function<void(int)>& control, bool compatible = false, bool language = false) {
                 ui->draw_text(title, label_x, y, colors.ink);
-                const int start = language ? 40 : 22;
-                int height = start + ui->draw_wrapped(help, label_x, y + start, language ? right - left : help_w,
-                                                      colors.dim, Style::small, 17);
+                int height = 22 + ui->draw_wrapped(help, label_x, y + 22, language ? help_w - 80 : help_w, colors.dim,
+                                                   Style::small, 17);
                 if (!warning.empty()) {
-                    height += ui->draw_wrapped(warning, label_x, y + height + 2, help_w,
-                                               compatible ? colors.good : colors.warn, Style::small, 17) +
-                              2;
+                    const int note_x = language ? control_x - 80 : label_x;
+                    const int note_y = language ? y + 42 : y + height + 2;
+                    const int note_height = ui->draw_wrapped(warning, note_x, note_y, language ? control_w : help_w,
+                                                             compatible ? colors.good : colors.warn, Style::small, 17);
+                    height = std::max(height, note_y - y + note_height);
                 }
                 control(y + 2);
                 y += std::max(height, 34) + 18;

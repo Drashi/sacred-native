@@ -7,6 +7,7 @@
 #include <memory>
 #include "../../platform/font.h"
 #include "../../platform/letterbox.h"
+#include "localization.h"
 
 namespace sacred {
 class WindowHost;
@@ -21,6 +22,8 @@ public:
          Startup* files = nullptr);
     ~Menu();
     void bind();
+    // Set before guest execution. Resource selection is cached until this Menu is destroyed.
+    void localization(LocalizationOptions options) { localization_ = std::move(options); }
     uint32_t native_window(uint32_t window = 0) const;
     uint32_t surface_dc(uint32_t data, uint32_t width, uint32_t height, uint32_t pitch);
     void release_surface_dc(uint32_t dc);
@@ -108,6 +111,8 @@ private:
     std::map<uint32_t, VersionBuffer> version_buffers_;
     uint32_t resource(uint32_t module, uint32_t name, uint32_t type) const;
     std::map<uint32_t, std::pair<uint32_t, uint32_t>> resources_;
+    LocalizationOptions localization_;
+    uint32_t localized_resource_ = 0;
     struct Icon {
         uint32_t width, height;
         std::vector<uint8_t> rgba;

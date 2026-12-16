@@ -8,12 +8,13 @@
 # Env: JOBS, DIST_BUILD_DIR (default build/dist, build/dist-x86_64 when cross-built), SACRED_FFMPEG_PREFIX (default
 #      build/ffmpeg/prefix, build/ffmpeg-x86_64/prefix when cross-built),
 #      RECIPE (a recipe other than the committed data/recipe.json.gz; local trials only, with BUNDLE_ALLOW_DIRTY=1),
-#      BUNDLE_ZIG=0 (leave the fallback compiler out: the player then needs cc, gcc or clang).
+#      BUNDLE_ZIG=1 (include the fallback compiler for offline first-start setup).
 #
 # The bundle holds no code and no data of the game. It carries the runtime (sacred-native, built with
 # SACRED_GAME_MODULE: it loads the game code from a library), the launcher window (sacred-launcher), the translator
 # with its recipe and the headers the generated code needs (source/), the Python it runs on (python/: the standard
-# library only, the translator reads PE files and decodes x86 itself) and a C compiler for machines without one (zig/).
+# library only, the translator reads PE files and decodes x86 itself). The C compiler is downloaded only when needed;
+# BUNDLE_ZIG=1 includes an offline compiler (zig/).
 # On the player's machine the launcher builds the game module from the player's own Sacred.exe, granny.dll and
 # tincat2.dll (tools/launcher/build_game.py) with the system's compiler, or Zig, and then starts the game.
 set -euo pipefail
@@ -53,21 +54,11 @@ if [ ! -s "$recipe" ]; then
 fi
 
 # Pinned third-party tools that travel in the bundle (official release archives, checked by SHA-256).
-zig_version=0.17.1
 python_release=https://github.com/astral-sh/python-build-standalone/releases/download/20261026
 case "$arch" in
-    aarch64)
-        zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
-        python_sha=578d9da1983463ffb0c8c98ab0da2f18177f44069328eb0af847860c1eb05c3e
-        # glibc headers and stubs zig cc needs for this machine (lib/libc/include/<dir>).
-        zig_libc='aarch64-linux-gnu|aarch64-linux-any|any-linux-any|generic-glibc' ;;
-    x86_64)
-        zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-        python_sha=df15fe60d3ff55bf9dcf25824b5572756bb8816ff93865a273d3301d7066a8b7
-        # x86_64's, and aarch64's for the handheld export (sacred-gold --export-handheld)
-        zig_libc='x86-linux-gnu|x86-linux-any|aarch64-linux-gnu|aarch64-linux-any|any-linux-any|generic-glibc' ;;
+    aarch64) python_sha=578d9da1983463ffb0c8c98ab0da2f18177f44069328eb0af847860c1eb05c3e ;;
+    x86_64) python_sha=df15fe60d3ff55bf9dcf25824b5572756bb8816ff93865a273d3301d7066a8b7 ;;
 esac
-zig_url=https://ziglang.org/download/$zig_version/zig-$arch-linux-$zig_version.tar.xz
 python_url="$python_release/cpython-3.13.18%2B20261026-$arch-unknown-linux-gnu-install_only_stripped.tar.gz"
 fetch() { # url sha256 -> path of the checked archive in $tools
     local file="$tools/$(basename "${1//%2B/+}")"
@@ -162,6 +153,7 @@ src="$out/source"
 bundle_stage "$src" tools/lift/generate.py tools/lift/recipe.py tools/lift/resolution.py \
       tools/lift/resolution_sites.json \
       tools/lift/x87_fast.py tools/lift/promote.py tools/launcher/build_game.py \
+      tools/launcher/toolchain.py data/toolchains.json \
       third_party/recomp-kit/tools/game_config.py ':(glob)third_party/recomp-kit/tools/recomp/*.py' \
       ':(glob)third_party/recomp-kit/runtime/*.h' ':(glob)runtime/cpu/*.h' runtime/modules/game_module.h \
       runtime/modules/resolution_table.h runtime/sacred/native.c runtime/sacred/tile_row.c runtime/granny/native.c \
@@ -180,7 +172,7 @@ py="$out/python" pylib="$out/python/lib/python3.13"
 rm -rf "$py/include" "$py/share" "$py"/lib/{pkgconfig,itcl*,tcl*,tk*,thread*,libtcl*,libpython*} \
        "$py"/bin/{idle*,pip*,pydoc*,python3*-config} \
        "$pylib"/{site-packages,ensurepip,idlelib,tkinter,turtledemo,turtle.py,pydoc_data,venv,test,unittest/test} \
-       "$pylib"/{lib2to3,__phello__,_pyrepl,config-3.13-*,sqlite3,curses,dbm,xmlrpc,wsgiref,http,email,mailbox.py} \
+       "$pylib"/{lib2to3,__phello__,_pyrepl,config-3.13-*,sqlite3,curses,dbm,xmlrpc,wsgiref,mailbox.py} \
        "$pylib"/lib-dynload/{_tkinter,_dbm,_curses,_curses_panel}*
 find "$py" -name '__pycache__' -prune -exec rm -rf {} +
 mkdir -p "$pylib/site-packages"
@@ -189,22 +181,15 @@ python=(${run[@]+"${run[@]}"} "$py/bin/python3")
 import sys
 root = sys.argv[1]
 sys.path[:0] = [root + "/tools/lift", root + "/tools/launcher", root + "/third_party/recomp-kit/tools/recomp"]
-import generate, build_game, translate, pe, x86dec  # noqa: F401
+import generate, build_game, toolchain, translate, pe, x86dec, ssl, urllib.request  # noqa: F401
 PY
 # The C compiler for machines without one.
-if [ "${BUNDLE_ZIG:-1}" != 0 ]; then
-zig_archive="$(fetch "$zig_url" "$zig_sha")"
-mkdir -p "$out/zig" && tar -C "$out/zig" --strip-components=1 -xJf "$zig_archive"
-# Only what compiling C for this machine needs: its glibc headers and stubs, clang's headers, compiler_rt (and the std
-# it is built from); not the other targets' libcs, C++ or sanitizer sources, docs or debugger scripts
-# (400 MB -> about 220 MB; checked by compiling and linking a shard with an empty cache).
-for d in "$out"/zig/lib/libc/include/*; do
-    [[ "${d##*/}" =~ ^($zig_libc)$ ]] || rm -rf "$d"
-done
-
-rm -rf "$out"/zig/lib/libc/{mingw,musl,wasi,darwin,freebsd,netbsd,openbsd} \
-       "$out"/zig/lib/{libtsan,libcxx,libcxxabi,docs,build-web,lldb,init} "$out/zig/doc"
-${run[@]+"${run[@]}"} "$out/zig/zig" cc --version >/dev/null
+if [ "${BUNDLE_ZIG:-0}" = 1 ]; then
+    zig_program=$("${python[@]}" -I -B "$src/tools/launcher/toolchain.py" --cache "$tools/toolchains" \
+        --system Linux --machine "$arch")
+    cp -R "$(dirname "$zig_program")" "$out/zig"
+    zig_version=$(${run[@]+"${run[@]}"} "$out/zig/zig" version)
+    ${run[@]+"${run[@]}"} "$out/zig/zig" cc --version >/dev/null
 fi
 
 # Self-containment checks: only $ORIGIN/lib in RUNPATH, no build paths anywhere, nothing unresolved.

@@ -4,7 +4,7 @@ again after an update. Nothing of the game is shipped: the C is generated from t
 Sacred.exe, granny.dll and tincat2.dll, then compiled into one shared library the runtime loads.
 
     build_game.py --assets GAME --recipe recipe.json.gz --out DIR [--cc CC]... [--jobs N] [--qa 0|1]
-                  [--target aarch64-linux]
+                  [--target aarch64-linux] [--toolchain-cache DIR]
     build_game.py --recipe recipe.json.gz --source-stamp
 
 --target aarch64-linux builds the module for a Linux ARM64 handheld on another machine (tools/dist/portmaster/):
@@ -14,8 +14,9 @@ ARM64 machine the system compiler qualifies as it is. DIR/module.info then names
 source stamp; --source-stamp prints that stamp alone, so a runtime package can say which modules match it.
 
 --cc names a C compiler command ("cc", "zig cc"); given several times, the first one that compiles and links a
-probe with the module's flags is used, so the system compiler can go first and the bundled Zig after it. The
-default is $CC, else cc.
+probe with the module's flags is used, so the system compiler can go first and an offline Zig after it. The
+default is $CC, else cc. With --toolchain-cache, a pinned Zig is downloaded there only when no candidate works.
+An up-to-date module runs without checking for a compiler or making network requests.
 
 Progress goes to stdout, one line each, for the launcher to show:
     COMPILER <command>          the compiler chosen
@@ -41,7 +42,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/lift"))
+sys.path.insert(0, str(ROOT / "tools/launcher"))
 import recipe as RECIPE  # noqa: E402
+import toolchain  # noqa: E402
 
 # The compile contract of the CMake game module (CMakeLists.txt, SACRED_GAME_MODULE): keep the two in step.
 DEFINES = ["-DRECOMP_MMU_GUEST=1", "-DRECOMP_NO_STORE_HOOKS=1", "-DSACRED_DRIVER_CHECKPOINTS=1"]
@@ -49,12 +52,17 @@ FLAGS = ["-std=gnu11", "-O1", "-g0", "-fexceptions", "-fno-fast-math", "-ffp-con
          "-fvisibility=hidden", "-w"]
 INCLUDES = [".", "third_party/recomp-kit/runtime", "third_party/bochs", "third_party/bochs/softfloat3e/include"]
 # Inputs besides the recipe and the player's files that change the module.
-INPUT_FILES = ["tools/lift/generate.py", "tools/lift/recipe.py", "tools/lift/resolution.py",
-               "tools/lift/resolution_sites.json", "tools/lift/x87_fast.py", "tools/lift/promote.py",
+INPUT_FILES = ["tools/launcher/build_game.py", "tools/launcher/toolchain.py", "data/toolchains.json",
+               "tools/lift/generate.py", "tools/lift/recipe.py",
+               "tools/lift/resolution.py", "tools/lift/resolution_sites.json", "tools/lift/x87_fast.py",
+               "tools/lift/promote.py",
                "runtime/sacred/native.c", "runtime/sacred/tile_row.c", "runtime/granny/native.c",
                "runtime/modules/game_module.h", "runtime/modules/resolution_table.h",
                "third_party/recomp-kit/runtime/x86.h", "third_party/recomp-kit/runtime/seh.h",
-               "third_party/recomp-kit/runtime/intrinsics.h"]
+               "third_party/recomp-kit/runtime/intrinsics.h", "third_party/recomp-kit/tools/game_config.py",
+               "third_party/bochs/config.h", "data/entry-targets.json", "data/entry-cpuid.json"]
+INPUT_GLOBS = ["third_party/recomp-kit/tools/recomp/*.py", "runtime/cpu/*.h",
+               "third_party/bochs/softfloat3e/include/**/*.h"]
 
 
 def say(*words: object) -> None:
@@ -152,28 +160,49 @@ def source_stamp(recipe: Path) -> str:
     the headers and stand-ins the generated code compiles with, and the recipe. A runtime built from the same sources
     loads a module with the same stamp."""
     digest = hashlib.sha256()
-    for name in INPUT_FILES:
-        digest.update(name.encode() + b"\0" + (ROOT / name).read_bytes())
+    paths = {ROOT / name for name in INPUT_FILES}
+    for pattern in INPUT_GLOBS:
+        paths.update(ROOT.glob(pattern))
 
-    for path in sorted((ROOT / "third_party/recomp-kit/tools/recomp").glob("*.py")):
-        digest.update(path.read_bytes())
-
-    for path in sorted((ROOT / "runtime/cpu").glob("*.h")):
-        digest.update(path.read_bytes())
+    for path in sorted(paths):
+        digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0" + path.read_bytes())
 
     digest.update(recipe.read_bytes())
     return digest.hexdigest()
 
 
-def stamp_of(args: argparse.Namespace, cc: list[str], target: Target) -> str:
+def stamp_of(args: argparse.Namespace, target: Target) -> str:
     digest = hashlib.sha256(source_stamp(args.recipe).encode())
-    # The compiler by what it is, not where it lies or how its path is quoted.
-    version = subprocess.run([*cc, "--version"], capture_output=True, text=True).stdout
-    digest.update(version.encode() + " ".join(FLAGS + DEFINES).encode() + f"qa={args.qa}".encode())
-    if target.name:
-        digest.update(f"target={target.name}".encode())
+    # A compatible module needs no compiler to run, including after the compiler has been removed or updated.
+    digest.update(" ".join(FLAGS + DEFINES).encode() + f"qa={args.qa}".encode())
+    digest.update(f"target={target.name or 'host'}-{target.system}-{target.machine}".encode())
 
     return digest.hexdigest()
+
+
+def select_compiler(args: argparse.Namespace, target: Target, out: Path) -> list[str]:
+    if args.toolchain_cache is not None:
+        cache = str((args.toolchain_cache / "compiler-cache").resolve())
+        os.environ.setdefault("ZIG_GLOBAL_CACHE_DIR", cache)
+        os.environ.setdefault("ZIG_LOCAL_CACHE_DIR", cache)
+
+    candidates = args.cc or [os.environ.get("CC") or "cc"]
+    for candidate in candidates:
+        words = shlex.split(candidate)
+        command = target.compiler(words) if words else None
+        if command and usable(command, out, target):
+            return command
+
+    if args.toolchain_cache is not None:
+        compiler = toolchain.ensure_zig(args.toolchain_cache, lambda line: say(line))
+        command = target.compiler([str(compiler), "cc"])
+        if command and usable(command, out, target):
+            return command
+
+        raise RuntimeError("the downloaded C compiler cannot build the game module on this system")
+
+    wanted = f" for {target.name}" if target.cross else ""
+    raise RuntimeError(f"no working C compiler{wanted} (tried " + ", ".join(candidates) + ")")
 
 
 def module_abi() -> int:
@@ -192,6 +221,7 @@ def main() -> int:
     parser.add_argument("--target", choices=sorted(TARGETS))
     parser.add_argument("--source-stamp", action="store_true")
     parser.add_argument("--cc", action="append", default=[])
+    parser.add_argument("--toolchain-cache", type=Path, help="download the fallback C compiler here when needed")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     parser.add_argument("--qa", type=int, default=0)
     parser.add_argument("--force", action="store_true")
@@ -208,14 +238,6 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     module = out / target.module_name()
     try:
-        candidates = args.cc or [os.environ.get("CC") or "cc"]
-        commands = (target.compiler(shlex.split(c)) for c in candidates)
-        cc = next((c for c in commands if c is not None and usable(c, out, target)), None)
-        if cc is None:
-            wanted = f" for {target.name}" if target.cross else ""
-            raise RuntimeError(f"no working C compiler{wanted} (tried " + ", ".join(candidates) + ")")
-
-        say("COMPILER", shlex.join(cc))
         say("STEP verify Checking the game files")
         for name, (filename, listing) in RECIPE.load(args.recipe).items():
             source = args.assets / filename
@@ -225,12 +247,14 @@ def main() -> int:
             if RECIPE.digest(source) != listing.sha256:
                 raise RuntimeError(f"{filename} is not the supported version (Sacred Gold 2.28, English)")
 
-        stamp = stamp_of(args, cc, target)
+        stamp = stamp_of(args, target)
         stamp_file = out / "module.stamp"
         if not args.force and module.is_file() and stamp_file.is_file() and stamp_file.read_text().strip() == stamp:
             say("DONE", module)
             return 0
 
+        cc = select_compiler(args, target, out)
+        say("COMPILER", shlex.join(cc))
         say("STEP generate Translating the game code")
         generated = out / "generated"
         env = dict(os.environ, SACRED_ASSETS=str(args.assets), SACRED_RECIPE=str(args.recipe.resolve()),

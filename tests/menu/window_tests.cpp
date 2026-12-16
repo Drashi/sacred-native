@@ -233,23 +233,36 @@ static void qualify(const std::string& assets, WindowHost& host) {
         throw GuestFault("SetCursor left the native cursor visible");
     }
 
+    const uint32_t native = menu.native_window(uint32_t(window));
+    SDL_Rect bounds{}, usable{};
+    host.render(native, [&](Renderer&) {
+        const int display = SDL_GetWindowDisplayIndex(SDL_GetWindowFromID(native));
+        if (display < 0 || SDL_GetDisplayBounds(display, &bounds) || SDL_GetDisplayUsableBounds(display, &usable)) {
+            throw GuestFault(std::string("cannot obtain the test window's usable display bounds: ") + SDL_GetError());
+        }
+    });
+    // Cocoa clamps windows below its menu bar. Stay inside the usable area so the callback's mutation can be
+    // checked exactly, without the desktop moving the requested position.
+    const int32_t requested_x = usable.x - bounds.x + 20, requested_y = usable.y - bounds.y + 30;
     auto position = [&](uint32_t x) {
         return control
             .invoke(loader.resolve("user32.dll", "SetWindowPos"),
                     {Convention::Stdcall, ReturnChannel::Eax, std::vector<Argument>(7), ""},
-                    {window, 0, x, 30, 192, 144, 0x40})
+                    {window, 0, x, uint32_t(requested_y), 192, 144, 0x40})
             .integer;
     };
     messages.clear();
     adjust_position = true;
-    if (position(20) != 1 || messages != std::vector<uint32_t>{0x46, 0x83, 0x47, 3, 5}) {
+    if (position(uint32_t(requested_x)) != 1 || messages != std::vector<uint32_t>{0x46, 0x83, 0x47, 3, 5}) {
         throw GuestFault("synchronous window-position callback order mismatch");
     }
 
     adjust_position = false;
     auto state = host.window_state(menu.native_window(uint32_t(window)));
-    if (state.x != 21 || state.y != 30 || state.width != 192 || state.height != 144) {
-        throw GuestFault("window-position callback mutation was not applied to SDL");
+    if (state.x != requested_x + 1 || state.y != requested_y || state.width != 192 || state.height != 144) {
+        throw GuestFault("window-position callback mutation was not applied to SDL: x=" + std::to_string(state.x) +
+                         " y=" + std::to_string(state.y) + " width=" + std::to_string(state.width) +
+                         " height=" + std::to_string(state.height));
     }
 
     memory.store32(scratch + 256, uint32_t(-5));
@@ -258,16 +271,16 @@ static void qualify(const std::string& assets, WindowHost& host) {
              .invoke(loader.resolve("user32.dll", "ClientToScreen"),
                      {Convention::Stdcall, ReturnChannel::Eax, {{4}, {4}}, ""}, {window, scratch + 256})
              .integer ||
-        memory.load32(scratch + 256) != 16 || memory.load32(scratch + 260) != 38) {
+        memory.load32(scratch + 256) != uint32_t(requested_x + 1 - 5) ||
+        memory.load32(scratch + 260) != uint32_t(requested_y + 8)) {
         throw GuestFault("client-to-screen point did not use current native position");
     }
 
     messages.clear();
-    if (position(21) != 1 || messages != std::vector<uint32_t>{0x46, 0x47}) {
+    if (position(uint32_t(requested_x + 1)) != 1 || messages != std::vector<uint32_t>{0x46, 0x47}) {
         throw GuestFault("unchanged window position produced client move/size messages");
     }
 
-    const uint32_t native = menu.native_window(uint32_t(window));
     for (int i = 0; i < 100; ++i) {
         host.inject_mouse(native, i, 7);
         host.inject_key(native, "A", i % 2 == 0);

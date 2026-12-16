@@ -43,7 +43,7 @@ Fullscreen: --fullscreen (remembered until --windowed), FULLSCREEN : 1 in Settin
 Log file: <profile>/sacred-native.log (the previous run is kept as sacred-native.log.1).
 
 --export-handheld OUT_DIR builds the game module for a Linux ARM64 handheld (the PortMaster port of the same
-  Sacred Native version) from this installation, with the bundled Zig, and writes it to
+  Sacred Native version) from this installation, preparing a C compiler when needed, and writes it to
   OUT_DIR/sacrednative/game-module/: copy that folder into the handheld's ports/sacrednative/. The handheld cannot
   build it itself (too little memory). The first export takes a few minutes; nothing is started.
 EOF
@@ -121,15 +121,16 @@ printf '%s\n' "$game" > "$profile/game-path"
 # The handheld's game module: built here, in its own cache beside the desktop one, then only the library and its
 # module.info copied out.
 if [ -n "$export_dir" ]; then
-    [ -d "$res/source" ] && [ -x "$res/zig/zig" ] ||
-        { echo "sacred-gold: --export-handheld needs the bundle's translator and Zig" >&2; exit 1; }
+    [ -d "$res/source" ] ||
+        { echo "sacred-gold: --export-handheld needs the bundle's translator" >&2; exit 1; }
     cache="$(dirname "$profile")/game-module-aarch64-linux"
     status_file="$cache.status"
     mkdir -p "$cache" "$export_dir/sacrednative/game-module" ||
         { echo "sacred-gold: cannot create $export_dir/sacrednative/game-module" >&2; exit 1; }
     echo "sacred-gold: building the handheld game module in $cache (the first time takes a few minutes)"
     { "$res/python/bin/python3" -I -B "$res/source/tools/launcher/build_game.py" --assets "$game" \
-        --recipe "$res/source/recipe.json.gz" --out "$cache" --target aarch64-linux --cc "'$res/zig/zig' cc"
+        --recipe "$res/source/recipe.json.gz" --out "$cache" --target aarch64-linux \
+        --toolchain-cache "$(dirname "$profile")/toolchains" --cc "${CC:-cc}" --cc "'$res/zig/zig' cc"
       echo $? > "$status_file"; } |
     while read -r kind rest; do
         case "$kind" in
@@ -185,8 +186,9 @@ echo "sacred-gold: profile:      $profile"
 echo "sacred-gold: log:          $log"
 
 # The game code is not part of the download: the first start (and the first after an update) builds the game module
-# from this installation's files with the bundled translator and Python, and the system's C compiler or else the
-# bundled Zig (sacred-launcher shows the same build with a progress bar). An up-to-date module is reused at once.
+# from this installation's files with the bundled translator and Python, and the system's C compiler or else
+# a cached Zig downloaded when needed (sacred-launcher shows the same build with a progress bar).
+# An up-to-date module is reused at once, without looking for a compiler.
 given_module=0
 for arg in ${extra[@]+"${extra[@]}"}; do [ "$arg" = --game-module ] && given_module=1; done
 if [ -d "$res/source" ] && [ "$given_module" = 0 ]; then
@@ -196,7 +198,8 @@ if [ -d "$res/source" ] && [ "$given_module" = 0 ]; then
     mkdir -p "$module_dir"
     # -B: no __pycache__ next to the bundled translator and standard library (inside the macOS app's signature).
     { "$res/python/bin/python3" -I -B "$res/source/tools/launcher/build_game.py" --assets "$game" \
-        --recipe "$res/source/recipe.json.gz" --out "$module_dir" --cc "${CC:-cc}" --cc "'$res/zig/zig' cc"
+        --recipe "$res/source/recipe.json.gz" --out "$module_dir" \
+        --toolchain-cache "$(dirname "$profile")/toolchains" --cc "${CC:-cc}" --cc "'$res/zig/zig' cc"
       echo $? > "$status_file"; } |
     while read -r kind rest; do
         case "$kind" in

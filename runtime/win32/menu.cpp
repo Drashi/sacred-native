@@ -371,7 +371,7 @@ void Menu::bind() {
                 return Result{};
             }
 
-            // The native window is borderless: its window rectangle is its client area in screen coordinates.
+            // The guest sees no frame: its window rectangle is its client area in screen coordinates.
             auto state = host_->window_state(found->second.native);
             const uint32_t rect[] = {uint32_t(state.x), uint32_t(state.y), uint32_t(state.x + state.width),
                                      uint32_t(state.y + state.height)};
@@ -851,8 +851,11 @@ void Menu::bind() {
 
             const Icon empty{};
             const Icon& icon = klass->icon ? icons_.at(klass->icon) : empty;
+            // The game asks for a WS_POPUP window, made for exclusive fullscreen. The port stays windowed (fullscreen
+            // is a borderless desktop-sized window, WindowHost::toggle_fullscreen), so the window keeps the system
+            // title bar and frame: it can be moved, minimized and closed like any other.
             uint32_t native = host_->create_window(a[2] ? ansi(a[2]) : "", int32_t(a[4]), int32_t(a[5]), width, height,
-                                                   (a[3] & 0x80000000) != 0, icon.rgba, icon.width, icon.height);
+                                                   false, icon.rgba, icon.width, icon.height);
             uint32_t handle = 0xe1000000 + uint32_t(windows_.size()) + 1;
             Window window{native,
                           klass->procedure,

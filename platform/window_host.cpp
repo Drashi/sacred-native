@@ -635,16 +635,17 @@ HostWindowState WindowHost::host_window_state(uint32_t id) {
     state.x -= display_x_;
     state.y -= display_y_;
     SDL_GetWindowSize(found->second, &state.width, &state.height);
-    // The guest sees the client area it asked for; the host window may be larger (fullscreen) or reshaped by
-    // the window manager, and presentation scales the guest image into it.
+    // The guest sees the client area where it put it; the host window may be larger (fullscreen), reshaped or moved
+    // by the window manager or the player, and presentation scales the guest image into it. The guest blits its
+    // frame into the display-sized primary surface at that client position (ClientToScreen) and the present reads
+    // it back from there, so a position that followed a drag would split the frame between two places and clip it
+    // at the display's edge.
     auto logical = logical_.find(id);
     if (logical != logical_.end()) {
+        state.x = logical->second.x;
+        state.y = logical->second.y;
         state.width = logical->second.width;
         state.height = logical->second.height;
-        if (logical->second.fullscreen) {
-            state.x = logical->second.x;
-            state.y = logical->second.y;
-        }
     }
 
     uint32_t flags = SDL_GetWindowFlags(found->second);

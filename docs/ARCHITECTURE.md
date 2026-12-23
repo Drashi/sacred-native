@@ -86,7 +86,9 @@ with `-Werror`.
   a direct call of the C runtime's `_ftol` in as one operation and goes on behind it (`SACRED_FTOL_INLINE=verify`
   compares that with the routine while the game runs, `=0` keeps the call).
 - **MMX** aliases the x87 registers; **SSE/3DNow** forms that the game executes are implemented lane by lane
-  (`runtime/cpu/simd.cpp`) with MXCSR rounding and status.
+  (`runtime/cpu/simd.cpp`) with MXCSR rounding and status. Sums, products, reciprocals and reciprocal roots of normal
+  numbers whose result and exceptions the host's binary32 gives exactly are computed by the host (tested against the
+  SoftFloat path in `tests/cpu/simd_tests.c`).
 - **CPUID** answers from a fixed profile (`data/entry-cpuid.json`), never from the host.
 
 The CPU semantics were checked instruction by instruction against reference implementations during development;
@@ -188,7 +190,7 @@ All off by default; see `tools/dist/BUNDLE_README.md` for the user-facing option
 
 ## Testing
 
-- `tests/cpu/`: x87 state invariants and the fast path against SoftFloat.
+- `tests/cpu/`: x87 state invariants, the x87 and SIMD fast paths against SoftFloat.
 - `tests/control/`, `tests/process/`: control transfer, SEH, the loader and the resolution table.
 - `tests/lift/`: the translator (flag liveness, recipe, PE reader, x86 decoder, resolution sites).
 - `tests/menu/`, `tests/movie/`: window host, renderer, surfaces, audio and movie decoding; scripted runs of the real

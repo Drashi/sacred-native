@@ -130,6 +130,9 @@ if(EXISTS "${SACRED_PYTHON}")
     # Region flag liveness and block ticks of the shard generator (tools/lift/generate.py).
     add_test(NAME lift_flag_liveness COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_flag_liveness.py")
+    # Guest registers and flags in locals, and where they are stored back (tools/lift/promote.py).
+    add_test(NAME lift_promote COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_promote.py")
     # CALL _ftol as an operation of the native-double x87 runs (tools/lift/x87_fast.py).
     add_test(NAME lift_x87_ftol COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift/test_x87_ftol.py")

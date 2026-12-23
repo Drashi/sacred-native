@@ -964,6 +964,28 @@ void sacred_weapon_slots_load(uint32_t entry) {
     }
 }
 
+/* An order on its way to a creature (FIX_BUGS, tools/lift/generate.py HELD_ORDER; runtime/modules/held_order.h): a
+ * move order that the hero is about to throw away, because an art keeps it busy, is copied into the runtime's block
+ * (the cOrder, then the held flag, then the hero). A later order of the player replaces it: another place, a stop
+ * (a move to 0, 0, what letting go of a long pressed button sends), a target, an item, an art. */
+void sacred_held_order(uint32_t block, uint32_t creature, uint32_t order) {
+    const uint32_t type = rd32(order + 4u);
+    if (creature != rd32(block + 0x48u)) {
+        return;
+    }
+
+    if (type == 4u) {
+        const int held = (rd32(creature + 0x200u) & 0x10u) && (rd32(order + 0x18u) || rd32(order + 0x1cu));
+        for (uint32_t i = 0; held && i < 0x44u; i += 4u) {
+            wr32(block + i, rd32(order + i));
+        }
+
+        wr32(block + 0x44u, (uint32_t)held);
+    } else if (type == 5u || (type >= 7u && type <= 9u) || type == 0x105u) {
+        wr32(block + 0x44u, 0);
+    }
+}
+
 /* The shared stash (SHARED_STASH, runtime/modules/shared_stash.h; tools/lift/generate.py SHARED_STASH_*). Its
  * entry is a cInventoryEntry: cells of 12 bytes from +0x18 (the object number of an item in the cell of its top left
  * corner), width and height u16 at +0x115c and +0x115e. */

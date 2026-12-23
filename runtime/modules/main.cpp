@@ -5,6 +5,7 @@
 #include "resolution.h"
 #include "auto_pickup.h"
 #include "town_portal.h"
+#include "held_order.h"
 #include "region_kills.h"
 #include "shared_stash.h"
 #include "gamepad_play.h"
@@ -590,13 +591,16 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
         // network game. Bit 0: quest rewards give runes of the hero's own class; bit 1: the animation parameters of
         // a save (runtime/sacred/native.c); bit 2: quest items after one without a name; bit 3: the weapon
         // pictures of a loaded hero.
+        // Outside the word: a move order given during an art (held_order.h).
         uint32_t fix_bugs = 0;
+        std::unique_ptr<sacred::HeldOrder> held_order;
         {
             const char* env = std::getenv("SACRED_FIX_BUGS");
             const std::string value =
                 env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "FIX_BUGS");
             if (!value.empty() && value != "0") {
                 fix_bugs = 15u;
+                held_order = std::make_unique<sacred::HeldOrder>(event);
                 event("FIX_BUGS on");
             }
         }
@@ -865,6 +869,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             if (quest_runes) {
                 const bool network = (memory.load32(0x0182ebecu) & 0xffu) != 0;
                 memory.store32(0x01831fd0u, network ? 0u : quest_runes);
+            }
+
+            if (held_order) {
+                held_order->present(sacred::active_control());
             }
 
             if (fix_bugs) {

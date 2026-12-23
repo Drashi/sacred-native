@@ -163,6 +163,13 @@ NATIVE_JUMPS[0x005d84ae] = (0x005d84b3, f"(rd32({FIX_BUGS_ON:#x}u) & 4u) && !c->
 # stay empty until the weapons are put in again. With bit 3 on the handles are cleared right after the block is read
 # (sacred_weapon_slots_load, runtime/sacred/native.c), so the game deletes only a model it has just made for the slot.
 NATIVE_STEPS[0x005ddc79] = f"if (rd32({FIX_BUGS_ON:#x}u) & 8u) sacred_weapon_slots_load(c->r[7]);"
+# cCreature's order receiver (0x0052e590) throws a move order (type 4) away while the creature performs an art
+# (+0x200 bit 4, 0x0052ee6d), and a held left button repeats the order only for a hero that already walks (0x0060f228):
+# pressed a moment too early the button does nothing until it is pressed again. HELD_ORDER is the guest address of the
+# runtime's block for the hero's last such order (runtime/modules/held_order.h) or 0; the orders of a living
+# hero pass 0x0052ec32 (creature in EBP, order in EBX).
+HELD_ORDER: Final = 0x01831FF0
+NATIVE_STEPS[0x0052ec32] = f"if (rd32({HELD_ORDER:#x}u)) sacred_held_order(rd32({HELD_ORDER:#x}u), c->r[5], c->r[3]);"
 # The shared stash (SHARED_STASH, runtime/modules/shared_stash.h): guest words the runtime writes and the generated
 # code reads, after the bug fixes' word. ON: nonzero in a single player game with the option on. VIEW: 0 while the
 # stash window shows the hero's own stash, else the inventory index of the shared one (0x20, one past the 32 entries
@@ -721,6 +728,9 @@ def generate(module: Module) -> list[str]:
         if not FIX_BUGS_ON + 4 <= SHARED_STASH_ON < SHARED_STASH_CLICK + 4 <= resolution.inset:
             raise SystemExit(f"{RESOLUTION_SITES}: the shared stash's words at {SHARED_STASH_ON:#x} are not free")
 
+        if not SHARED_STASH_CLICK + 4 <= HELD_ORDER < HELD_ORDER + 4 <= resolution.inset:
+            raise SystemExit(f"{RESOLUTION_SITES}: the held order's word {HELD_ORDER:#x} is not free")
+
     resolution_used: set[int] = set()
     hooks_used: set[int] = set()
 
@@ -774,6 +784,7 @@ def generate(module: Module) -> list[str]:
               "uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class);\n"
               "void sacred_animation_load(uint32_t esp);\n"
               "void sacred_weapon_slots_load(uint32_t entry);\n"
+              "void sacred_held_order(uint32_t block, uint32_t creature, uint32_t order);\n"
               "int sacred_shared_stash_holds(uint32_t entry, uint32_t object);\n"
               "int sacred_shared_stash_click(uint32_t event);\n"
               "int sacred_shared_stash_refuses(uint32_t ref);\n"

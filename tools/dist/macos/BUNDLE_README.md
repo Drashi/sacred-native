@@ -68,7 +68,9 @@ locations (`~/Games`, `~/Applications`, `/Applications`, CrossOver bottles' `dri
   (their bones turned to NaN). Such values are no longer saved, and on load the animation starts as a new object's
   does. The Riddle in the Desert can give a quest item without a name, after which the original's quest log takes no
   quest item of any quest; it takes them again, in saves that already hold such an item too. The
-  pictures of the hero's weapons in the circles at the bottom no longer vanish after loading a save. Single player only.
+  pictures of the hero's weapons in the circles at the bottom no longer vanish after loading a save. A click on the
+  ground while the hero performs a combat art or a spell is no longer lost, which left the hero standing until the
+  next click even with the button held: the hero walks there right after it. Single player only.
 * `PERSIST_REGION_KILLS : 1` / `SACRED_PERSIST_REGION_KILLS=1` (off by default): the regions' enemy counters (Tab,
   after the region's name; below 1000 the region's quest appears) are kept with the save game, in
   `SAVE/GAMExx.regionkills` beside it, instead of starting over each time the game starts or goes back to the main

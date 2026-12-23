@@ -109,6 +109,18 @@ struct DrawBatch {
     std::vector<RenderVertex> vertices;
     std::vector<uint16_t> indices;
     std::vector<uint8_t> raw;
+
+    // Empties the batch and keeps its memory for the next one.
+    void clear() {
+        ground_light = GroundLight{};
+        mesh_ranges.clear();
+        skin_rows.clear();
+        states.clear();
+        items.clear();
+        vertices.clear();
+        indices.clear();
+        raw.clear();
+    }
 };
 // The layout of a D3D7 flexible vertex format the renderer takes: its stride in bytes, 0 for one it does not.
 struct FvfLayout {

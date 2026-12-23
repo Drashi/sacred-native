@@ -1,4 +1,5 @@
 #include "vertices.h"
+#include <algorithm>
 #include <cstring>
 
 namespace sacred {
@@ -165,15 +166,15 @@ void decode_indices(const Memory& memory, uint32_t address, uint32_t count, uint
     }
 
     memory.check(address, uint64_t(count) * 2, Read);
-    static thread_local std::vector<uint8_t> bytes;
-    bytes.resize(size_t(count) * 2);
-    memory.read(address, bytes.data(), bytes.size());
     result.resize(count);
+    memory.read(address, result.data(), size_t(count) * 2);
+    uint16_t highest = 0;
     for (uint32_t i = 0; i < count; ++i) {
-        result[i] = uint16_t(bytes[i * 2]) | uint16_t(bytes[i * 2 + 1]) << 8;
-        if (result[i] >= vertices) {
-            throw GuestFault("D3D index exceeds vertex count");
-        }
+        highest = std::max(highest, result[i]);
+    }
+
+    if (highest >= vertices) {
+        throw GuestFault("D3D index exceeds vertex count");
     }
 }
 

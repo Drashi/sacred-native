@@ -112,17 +112,6 @@ void Memory::check_slow(uint32_t address, size_t length, uint8_t permissions) co
     }
 }
 
-uint32_t Memory::load32(uint32_t address) const {
-    uint8_t b[4];
-    read(address, b, sizeof b);
-    return uint32_t{b[0]} | uint32_t{b[1]} << 8 | uint32_t{b[2]} << 16 | uint32_t{b[3]} << 24;
-}
-
-void Memory::store32(uint32_t address, uint32_t value) {
-    const uint8_t b[] = {uint8_t(value), uint8_t(value >> 8), uint8_t(value >> 16), uint8_t(value >> 24)};
-    write(address, b, sizeof b);
-}
-
 uint8_t Memory::permissions(uint32_t address) const {
     return uint8_t(pages_[address / page_size] & ~committed);
 }

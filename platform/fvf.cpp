@@ -82,7 +82,8 @@ void expand_raw_vertices(DrawBatch& batch) {
     }
 
     if (any) {
-        std::vector<RenderVertex> vertices(total);
+        static thread_local std::vector<RenderVertex> vertices; // swapped with the batch's below, so both are reused
+        vertices.resize(total);
         size_t at = 0;
         for (DrawItem& item : batch.items) {
             if (item.mesh || item.skin_mesh) {

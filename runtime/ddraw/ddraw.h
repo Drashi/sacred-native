@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <chrono>
 #include "../process/control.h"
 #include <unordered_map>
@@ -173,6 +174,13 @@ private:
         uint32_t lock_flags = 0;
     };
     std::map<uint32_t, Surface> surfaces_;
+    // What surface() found last, by a hash of the pointer. A released surface leaves its slot.
+    using RecentSurface = std::pair<uint32_t, Surface*>;
+    std::array<RecentSurface, 1024> recent_surfaces_{};
+    RecentSurface& recent_surface(uint32_t pointer) {
+        return recent_surfaces_[(pointer >> 3 ^ pointer >> 11) % recent_surfaces_.size()];
+    }
+
     std::map<uint32_t, uint32_t> surface_aliases_;
     struct Device {
         uint32_t parent, references, target;

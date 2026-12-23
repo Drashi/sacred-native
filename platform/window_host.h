@@ -190,6 +190,9 @@ private:
     std::mutex draw_mutex_; // Guards the pending draw batch; taken before mutex_, never after it.
     uint32_t draw_window_ = 0;
     DrawBatch pending_draws_;
+    static constexpr size_t max_spare_draws = 16;
+    std::mutex spare_mutex_;             // Guards spare_draws_; innermost.
+    std::vector<DrawBatch> spare_draws_; // Drawn batches, emptied. Outlives commands_, which hold batches.
     std::mutex mutex_;
     std::condition_variable changed_;
     std::condition_variable space_;

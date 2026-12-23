@@ -126,6 +126,11 @@ target_compile_options(x87_fast_tests PRIVATE -Wall -Wextra -Werror -O1
     -fno-fast-math -ffp-contract=off)
 target_link_libraries(x87_fast_tests PRIVATE sacred_cpu)
 add_test(NAME cpu_x87_fast COMMAND x87_fast_tests)
+add_executable(simd_tests tests/cpu/simd_tests.c)
+target_compile_options(simd_tests PRIVATE -Wall -Wextra -Werror -O1
+    -fno-fast-math -ffp-contract=off)
+target_link_libraries(simd_tests PRIVATE sacred_cpu)
+add_test(NAME cpu_simd COMMAND simd_tests)
 if(EXISTS "${SACRED_PYTHON}")
     # Region flag liveness and block ticks of the shard generator (tools/lift/generate.py).
     add_test(NAME lift_flag_liveness COMMAND "${SACRED_PYTHON}" -m pytest -q -p no:cacheprovider

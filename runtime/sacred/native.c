@@ -954,6 +954,16 @@ void sacred_animation_load(uint32_t esp) {
     }
 }
 
+/* Weapon slots of a loaded hero (FIX_BUGS bit 3, tools/lift/generate.py NATIVE_STEPS[0x5ddc79]): 5 slots of 2 hands
+ * from cInventoryEntry +0xc18, each an item number and the 64-bit handle of its model. The block has just been read
+ * from a save; its handles belong to the process that wrote it, and the game is about to delete the models they name.
+ */
+void sacred_weapon_slots_load(uint32_t entry) {
+    for (uint32_t i = 0; i < 10; ++i) {
+        wr64(entry + 0xc18u + i * 12u + 4u, 0);
+    }
+}
+
 /* The shared stash (SHARED_STASH, runtime/modules/shared_stash.h; tools/lift/generate.py SHARED_STASH_*). Its
  * entry is a cInventoryEntry: cells of 12 bytes from +0x18 (the object number of an item in the cell of its top left
  * corner), width and height u16 at +0x115c and +0x115e. */

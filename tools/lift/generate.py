@@ -123,7 +123,8 @@ NATIVE_JUMPS[0x0045fbbc] = (0x0045fb68, f"rd32({QUEST_RUNES_ON:#x}u) && "
                                         f"rd32({QUEST_RUNES_ON:#x}u))")
 # Fixes of the original's bugs (FIX_BUGS, runtime/sacred/native.c): the guest word the runtime sets in a single
 # player game, a bit for each fix (bit 0: the quest runes' class lists, bit 1: the saved animation parameters, bit 2:
-# quest items after one without a name). It follows the quest runes' word.
+# quest items after one without a name, bit 3: the weapon pictures of a loaded hero). It follows the quest runes'
+# word.
 FIX_BUGS_ON: Final = 0x01831FD4
 # rune_for_class (0x0045f410) picks from a fixed list per hero class, and five entries name another class's rune
 # (item record +0x6a: the art, whose class mask says who can read it): the Seraphim's list has 0x1521 (Lightning
@@ -155,6 +156,13 @@ NATIVE_STEPS[0x004500da] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) sacred_animation_
 # hero already has), and an entry with key 0 answers yes for every type. With bit 2 on key 0 (ESI) matches nothing.
 NATIVE_JUMPS[0x005d8409] = (0x005d840b, f"rd32({FIX_BUGS_ON:#x}u) & 4u")
 NATIVE_JUMPS[0x005d84ae] = (0x005d84b3, f"(rd32({FIX_BUGS_ON:#x}u) & 4u) && !c->r[6]")
+# cInventoryEntry's serializer (0x005dda30) writes and reads the weapon slots (0x78 bytes from +0xc18: 5 slots of 2
+# hands, each the item's number and the 64-bit handle of the model that shows it in the circle) as they lie in memory,
+# handles included. At the end of loading (0x005dde28) it queues the model of each slot for deletion and clears the
+# handle; the handle of the saving process then names whatever model of this one has the same number, and the circles
+# stay empty until the weapons are put in again. With bit 3 on the handles are cleared right after the block is read
+# (sacred_weapon_slots_load, runtime/sacred/native.c), so the game deletes only a model it has just made for the slot.
+NATIVE_STEPS[0x005ddc79] = f"if (rd32({FIX_BUGS_ON:#x}u) & 8u) sacred_weapon_slots_load(c->r[7]);"
 # The shared stash (SHARED_STASH, runtime/modules/shared_stash.h): guest words the runtime writes and the generated
 # code reads, after the bug fixes' word. ON: nonzero in a single player game with the option on. VIEW: 0 while the
 # stash window shows the hero's own stash, else the inventory index of the shared one (0x20, one past the 32 entries
@@ -765,6 +773,7 @@ def generate(module: Module) -> list[str]:
               "int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode);\n"
               "uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class);\n"
               "void sacred_animation_load(uint32_t esp);\n"
+              "void sacred_weapon_slots_load(uint32_t entry);\n"
               "int sacred_shared_stash_holds(uint32_t entry, uint32_t object);\n"
               "int sacred_shared_stash_click(uint32_t event);\n"
               "int sacred_shared_stash_refuses(uint32_t ref);\n"

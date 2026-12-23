@@ -278,7 +278,11 @@ const std::vector<Option>& options() {
          "sometimes gives another character's rune (Cataract of Agility to the Wood Elf, Companion of the Woods to "
          "the Battle Mage, Lightning Strike to the Seraphim, Strength of Faith to the Battle Mage, Call of the "
          "Ancestors to the Dark Elf), which cannot be read, and never some of your own. Chests and other objects no "
-         "longer vanish after loading a save that holds a broken animation for them. Single player only.",
+         "longer vanish after loading a save that holds a broken animation for them. Quest items can still be picked "
+         "up "
+         "after The Riddle in the Desert. The pictures of your weapons no longer vanish after loading a save. A "
+         "click on the ground during a combat art or a spell is no longer lost: your character walks there right "
+         "after it. Single player only.",
          {{"", "Off"}, {"1", "On"}},
          {"0"},
          ""},

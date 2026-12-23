@@ -5,6 +5,7 @@
 #include "resolution.h"
 #include "auto_pickup.h"
 #include "town_portal.h"
+#include "autosave.h"
 #include "horse_key.h"
 #include "region_kills.h"
 #include "shared_stash.h"
@@ -425,6 +426,29 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
+        // AUTOSAVE_MINUTES : 10 in Settings.cfg (or SACRED_AUTOSAVE_MINUTES=10, which wins): saves the game after that
+        // much play without a save, away from enemies (autosave.h).
+        std::unique_ptr<sacred::Autosave> autosave;
+        {
+            const char* env = std::getenv("SACRED_AUTOSAVE_MINUTES");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "AUTOSAVE_MINUTES");
+            if (const int minutes = sacred::Autosave::minutes(value)) {
+                sacred::Autosave::Options options;
+                options.interval_ns = uint64_t(minutes) * 60'000'000'000;
+#ifdef SACRED_QA
+                if (const char* seconds = std::getenv("SACRED_AUTOSAVE_SECONDS")) {
+                    options.interval_ns = std::strtoull(seconds, nullptr, 10) * 1'000'000'000;
+                }
+#endif
+                options.save_dir = profile + "/SAVE";
+                autosave = std::make_unique<sacred::Autosave>(event, options);
+                event("AUTOSAVE on minutes=" + std::to_string(minutes));
+            } else if (!value.empty() && value != "0") {
+                event("AUTOSAVE_MINUTES_IGNORED '" + value + "' is not 1..120");
+            }
+        }
+
         // SHARED_STASH : 1 in Settings.cfg (or SACRED_SHARED_STASH=1, which wins): the town stash gets a button that
         // switches it to a stash all heroes of the profile share (shared_stash.h).
         std::unique_ptr<sacred::SharedStash> shared_stash;
@@ -440,16 +464,20 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
-        // Both keep something beside the save games, so both see the files the game opens.
-        if (town_portal || region_kills) {
-            environment.file_opened = [portal = town_portal.get(), kills = region_kills.get()](const std::string& path,
-                                                                                               bool write) {
+        // These keep something beside the save games, so they see the files the game opens.
+        if (town_portal || region_kills || autosave) {
+            environment.file_opened = [portal = town_portal.get(), kills = region_kills.get(),
+                                       saver = autosave.get()](const std::string& path, bool write) {
                 if (portal) {
                     portal->file_opened(path, write);
                 }
 
                 if (kills) {
                     kills->file_opened(path, write);
+                }
+
+                if (saver) {
+                    saver->file_opened(path, write);
                 }
             };
         }
@@ -881,6 +909,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
             if (region_kills) {
                 region_kills->present(sacred::active_control());
+            }
+
+            if (autosave) {
+                autosave->present(sacred::active_control());
             }
 
             if (shared_stash) {

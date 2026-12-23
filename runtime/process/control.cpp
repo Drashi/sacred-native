@@ -322,9 +322,16 @@ bool Control::finish_call(uint32_t slot) {
 }
 
 void Control::host(uint32_t token, Signature signature, HostFunction function, std::string name) {
-    signature.stack_bytes();
-    if (token < layout::hle || token >= layout::hle_end || (token - layout::hle) % layout::token_stride || !function ||
-        !hosts_.emplace(token, Host{std::move(signature), std::move(function), std::move(name)}).second) {
+    Host host{std::move(signature), std::move(function), std::move(name), {}, 0, true};
+    const uint32_t bytes = host.signature.stack_bytes();
+    host.pops = host.signature.convention == Convention::Cdecl ? 0 : bytes;
+    for (size_t i = 0; i < host.signature.arguments.size(); ++i) {
+        host.registers.push_back(int8_t(argument_register(host.signature, i)));
+        host.words = host.words && host.registers[i] < 0 && host.signature.arguments[i].bytes == 4;
+    }
+
+    if (token < layout::hle || token >= layout::hle_end || (token - layout::hle) % layout::token_stride ||
+        !host.function || !hosts_.emplace(token, std::move(host)).second) {
         throw GuestFault("invalid or duplicate host callable token");
     }
 }
@@ -412,18 +419,27 @@ void Control::call_host(const Host& host) {
         ~Level() { --depth; }
     } level{host_depth_};
     uint32_t at = cpu.r[R_ESP] + 4;
-    for (size_t i = 0; i < host.signature.arguments.size(); ++i) {
-        int reg = argument_register(host.signature, i);
-        uint64_t value = reg < 0 ? memory.load32(at) : cpu.r[reg];
-        if (reg < 0) {
-            if (host.signature.arguments[i].bytes == 8) {
-                value |= uint64_t(memory.load32(at + 4)) << 32;
+    const size_t count = host.registers.size();
+    uint32_t words[16];
+    if (host.words && count <= std::size(words)) {
+        if (count) {
+            memory.read(at, words, count * 4);
+            args.assign(words, words + count);
+        }
+    } else {
+        for (size_t i = 0; i < count; ++i) {
+            const int reg = host.registers[i];
+            uint64_t value = reg < 0 ? memory.load32(at) : cpu.r[reg];
+            if (reg < 0) {
+                if (host.signature.arguments[i].bytes == 8) {
+                    value |= uint64_t(memory.load32(at + 4)) << 32;
+                }
+
+                at += host.signature.arguments[i].bytes;
             }
 
-            at += host.signature.arguments[i].bytes;
+            args.push_back(value);
         }
-
-        args.push_back(value);
     }
 
     Result result;
@@ -466,7 +482,7 @@ void Control::call_host(const Host& host) {
     }
 
     cpu.eip = memory.load32(cpu.r[R_ESP]);
-    cpu.r[R_ESP] += 4 + (host.signature.convention == Convention::Cdecl ? 0 : host.signature.stack_bytes());
+    cpu.r[R_ESP] += 4 + host.pops;
 }
 
 void Control::dispatch(uint32_t target, uint8_t kind) {

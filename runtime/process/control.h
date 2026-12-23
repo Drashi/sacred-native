@@ -66,6 +66,11 @@ class Control {
         Signature signature;
         HostFunction function;
         std::string name;
+        // From the signature, for call_host: the register of each argument (-1: on the stack), the bytes the function
+        // pops, and whether every argument is one word on the stack.
+        std::vector<int8_t> registers;
+        uint32_t pops = 0;
+        bool words = false;
     };
     struct Shared {
         explicit Shared(Memory& value) : memory(value), heap(value) {}

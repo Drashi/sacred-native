@@ -60,6 +60,11 @@ guest address to its region and block.
   guest context, stack and TEB, and anything outside the cases the argument covers runs the original loop.
   `SACRED_GRANNY_THREADS=verify:N` forks the process before every 64th update, runs the original loop in the child
   and compares all guest memory and the registers afterwards.
+- **Poses on demand.** That update leaves out models whose bones nobody read lately, mostly those off the screen
+  (`runtime/granny/poses.cpp`): it notes the sampling and the world matrices it owes, and the first reader of the
+  bones (a deform, `GrannyGetBoneState`, any export not known to leave them alone) makes up for them with the noted
+  arguments, so it sees the original's bytes. `SACRED_GRANNY_POSES=0` poses every model;
+  `SACRED_GRANNY_THREADS=verify:N` also compares every pose worked out later with what the original leaves.
 - **Native tile row walk.** `cWorldView::renderTileRow` (0x62ae90) is native C (`runtime/sacred/tile_row.c`): the
   walk and its hot helpers (record cache hits, object lookups, `_ftol`) run natively, the rest of its callees as
   guest code. `SACRED_TILE_ROW=0` runs the generated code instead; `SACRED_TILE_ROW=verify[:N]` forks before every

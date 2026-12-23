@@ -67,12 +67,16 @@
 // ECX, EDX, the callee-saved registers, ESP, EIP, the x87 control word, tag word, top and condition codes and the
 // sticky exception bits (ORed over all threads) are.
 //
+// Models whose bones nobody reads are left out of both loops and made up for on demand (poses.cpp).
+//
 // SACRED_GRANNY_THREADS=verify:N[:P] checks that in the running game: every Pth (default 64th) call of each loop
 // forks the process before the loop; the child runs the original loop, the parent the threaded one, and both hash
 // every committed guest page outside the stacks below the loop's frame and the helpers' stacks and TEBs. Differing
 // pages are printed word by word (GRANNY_THREADS_VERIFY lines on stderr), and so are differing registers.
 #include "threads.h"
+#include "guest.h"
 #include "native.h"
+#include "poses.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -89,19 +93,20 @@
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif
 
 namespace sacred {
+using namespace granny;
 namespace {
 constexpr uint32_t control_loop = 0x10007420u, model_loop = 0x10007500u;
 constexpr uint32_t control_active = 0x100013a0u, control_advance = 0x100016e0u, model_update = 0x10008460u;
 constexpr uint32_t control_auto_free = 0x100013f0u;
 constexpr uint32_t vtable_animation = 0x1005cb70u, vtable_timer = 0x1005c9bcu, vtable_pose = 0x1005ca60u;
-constexpr uint32_t frame_counter = 0x1006dc54u, updating_flag = 0x1006dc58u;
-constexpr uint32_t bone_stride = 0x12c;
+constexpr uint32_t updating_flag = 0x1006dc58u;
 // Return addresses of the calls in the original loops.
 constexpr uint32_t after_active_t0 = 0x10007458u, after_advance = 0x10007477u, after_active_t1 = 0x10007486u,
                    after_auto_free = 0x10007491u, after_model = 0x10007545u;
@@ -126,6 +131,10 @@ bool g_bypass = false; // the forked child runs the original loops
 struct Group {
     std::vector<uint32_t> items; // controls or models, in list order
     std::vector<uint32_t> index; // their positions in the list
+    // controls: the pose of each item's model; models: those of all models of the group, and whether they all rest.
+    std::vector<Pose*> poses;
+    bool rest = false;
+    bool outside = false; // a control of the group writes other bones than poses.cpp can leave out
     uint64_t cost = 0;
     // Results of the group's run.
     uint32_t edx = 0;
@@ -140,60 +149,21 @@ struct Phase {
     uint32_t local_ptr = 0; // the model loop's local whose address it passes on
     std::vector<Group> groups;
     std::vector<size_t> order; // by cost, largest first
-    X86 base{};                // x87 control word and friends for the helpers
+    // Poses (poses.cpp) that must be made up for before the groups run: these, or all.
+    std::vector<Pose*> settle;
+    bool settle_all = false;
+    X86 base{}; // x87 control word and friends for the helpers
 };
 
-uint32_t rd32(Memory& m, uint32_t a) {
-    return m.load32(a);
-}
-
-uint16_t rd16(Memory& m, uint32_t a) {
-    uint16_t v;
-    m.read(a, &v, 2);
-    return v;
-}
-
-uint8_t rd8(Memory& m, uint32_t a) {
-    uint8_t v;
-    m.read(a, &v, 1);
-    return v;
-}
-
-double rdf64(Memory& m, uint32_t a) {
-    double v;
-    m.read(a, &v, 8);
-    return v;
-}
-
-// Calls the guest function `target` (thiscall, `args` on the stack) from `base_esp` on k, with the return address
-// the original loop's call has, and returns EAX.
-uint32_t call(Control& k, uint32_t base_esp, uint32_t target, uint32_t ret, uint32_t ecx,
-              std::initializer_list<uint32_t> args) {
-    uint32_t esp = base_esp - 4 * uint32_t(args.size());
-    uint32_t at = esp;
-    for (uint32_t a : args) {
-        k.memory.store32(at, a);
-        at += 4;
-    }
-
-    esp -= 4;
-    k.memory.store32(esp, ret);
-    k.cpu.r[R_ESP] = esp;
-    k.cpu.r[R_ECX] = ecx;
-    k.cpu.eip = target;
-    if (!k.run_call()) {
-        throw GuestFault("granny threads: non-local transfer out of an iteration");
-    }
-
-    k.memory.store32(esp, ret); // run_call leaves its sentinel in the slot
-    if (k.cpu.r[R_ESP] != base_esp) {
-        throw GuestFault("granny threads: an iteration left ESP unbalanced");
-    }
-
-    return k.cpu.r[R_EAX];
-}
-
 void run_group(Control& k, uint32_t esp, Phase& p, Group& g) {
+    if (p.models && !g.rest) {
+        // A model of the group may have rested while its controls were advanced.
+        for (Pose* pose : g.poses) {
+            settle_sample(k, *pose);
+            pose->world = false; // computed now
+        }
+    }
+
     for (size_t i = 0; i < g.items.size(); ++i) {
         const uint32_t item = g.items[i];
         if (!p.models) {
@@ -201,8 +171,14 @@ void run_group(Control& k, uint32_t esp, Phase& p, Group& g) {
             if (call(k, esp, control_active, after_active_t0, item, {p.t0lo, p.t0hi}) & 0xff) {
                 k.cpu.r[R_EAX] = p.t1lo;
                 k.cpu.r[R_EDX] = p.t0lo;
+                const Advancing advancing(g.poses[i], !g.outside && resting(g.poses[i]));
                 call(k, esp, control_advance, after_advance, item, {p.t0lo, p.t0hi, p.t1lo, p.t1hi});
                 g.edx = k.cpu.r[R_EDX];
+                g.edx_at = g.index[i];
+            }
+        } else if (g.rest) {
+            if (rest_world(k, esp, *pose_of(item))) {
+                g.edx = rd32(k.memory, item + 0x18) + rd32(k.memory, item + 0x10) * bone_stride;
                 g.edx_at = g.index[i];
             }
         } else {
@@ -488,6 +464,9 @@ void count(int which, const Phase* p, int fallback) {
 
     if ((s.calls & 0x3ffu) == 0) {
         report(which);
+        if (which) {
+            report_poses();
+        }
     }
 }
 
@@ -548,20 +527,26 @@ uint32_t model_of_bone(const std::vector<BoneRange>& ranges, uint32_t bone) {
 // another known model joins that model to the control's group; a bone of no known model joins the
 // group of the other controls that write that record or one it overlaps (`loose`, joined in plan_controls); a record
 // that overlaps a scene model's bone array without being one of
-// its bones sends the frame to the original loop.
+// its bones sends the frame to the original loop. `outside`: one of them is not a bone of `model`, or its root bone.
 bool track_map_models(Memory& m, const std::vector<BoneRange>& ranges, Union& u, std::vector<uint32_t>& loose,
-                      uint32_t control, uint32_t model, uint32_t map, uint32_t first, uint32_t n) {
+                      uint32_t control, uint32_t model, uint32_t map, uint32_t first, uint32_t n, bool& outside) {
     if (n > 4096) {
         return false;
     }
 
     const uint32_t bones = rd32(m, model + 0x18), end = bones + rd32(m, model + 0x10) * bone_stride;
+    const uint32_t root = bones + rd32(m, model + 0xc) * bone_stride;
     for (uint32_t i = first; i < n; ++i) {
         const uint32_t bone = rd32(m, map + 4 * i);
+        if (bone == root) {
+            outside = true;
+        }
+
         if (!bone || (bone >= bones && bone < end && (bone - bones) % bone_stride == 0)) {
             continue;
         }
 
+        outside = true;
         uint32_t other = model_of_bone(ranges, bone);
         if (!other) {
             // A bone of no model of this scene: no control of the scene reaches it through its own model, so the
@@ -608,6 +593,8 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
     const uint32_t head = p.scene + 0x20;
     std::vector<uint32_t> keys;
     std::vector<uint64_t> costs;
+    std::vector<Pose*> poses;
+    std::vector<uint32_t> outside; // controls that write bones outside their model or its root, and pose controls
     static Union u;
     u.clear();
     std::unordered_map<uint32_t, unsigned> binding_uses;
@@ -671,6 +658,7 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
 
         controls.push_back(control);
         keys.push_back(control);
+        poses.push_back(nullptr);
         if (predicted_active(m, control, vtable, t0) == 0) {
             // The loop only tests it (FUN_100013a0 reads its own fields): its model, binding and track map are not
             // touched, and may be stale (a disabled control whose model was freed and its memory reused).
@@ -680,14 +668,26 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
             // binding's track list ([[binding+4] & ~3], count at +0x1c) through the map [control+0x78]
             // (FUN_1001b270).
             const uint32_t model = rd32(m, control + 0x68), binding = rd32(m, control + 0x60);
+            bool leaves_model = false;
             u.join(control, model);
+            poses.back() = pose_of(model);
             if (rd8(m, model + 0x6c)) {
                 const uint32_t tracks = rd32(m, binding + 4) & ~3u;
-                if (rd32(m, model + 0xc) >= rd32(m, model + 0x10) ||
-                    !track_map_models(m, ranges, u, loose, control, model, rd32(m, control + 0x78), 1,
-                                      rd32(m, tracks + 0x1c))) {
-                    return 5;
+                const TrackMap map{rd32(m, control + 0x78), rd32(m, tracks + 0x1c), rd32(m, model + 0x18)};
+                if (!stays_in_model(control, map)) {
+                    if (rd32(m, model + 0xc) >= rd32(m, model + 0x10) ||
+                        !track_map_models(m, ranges, u, loose, control, model, map.bones, 1, map.count, leaves_model)) {
+                        return 5;
+                    }
+
+                    if (!leaves_model) {
+                        note_stays_in_model(control, map);
+                    }
                 }
+            }
+
+            if (leaves_model) {
+                outside.push_back(control);
             }
 
             ++binding_uses[binding];
@@ -696,9 +696,11 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
             // FUN_10019e20: entries 0.. of the pose [control+0x60] (count at +0x10, read only) into the bones of the
             // map [control+0x80] (FUN_10019020 on [control+0x74]) of the model [control+0x70].
             const uint32_t model = rd32(m, control + 0x70);
+            bool leaves_model = false;
             u.join(control, model);
+            outside.push_back(control);
             if (rd8(m, model + 0x6c) && !track_map_models(m, ranges, u, loose, control, model, rd32(m, control + 0x80),
-                                                          0, rd32(m, rd32(m, control + 0x60) + 0x10))) {
+                                                          0, rd32(m, rd32(m, control + 0x60) + 0x10), leaves_model)) {
                 return 5;
             }
 
@@ -725,6 +727,32 @@ int plan_controls(Control& k, Phase& p, std::vector<uint32_t>& controls, std::ve
     }
 
     form_groups(p, controls, keys, costs, u);
+    for (Group& g : p.groups) {
+        for (uint32_t i : g.index) {
+            g.poses.push_back(poses[i]);
+        }
+    }
+
+    if (poses_installed() && !outside.empty()) {
+        std::unordered_set<uint32_t> roots;
+        for (uint32_t control : outside) {
+            roots.insert(u.find(control));
+        }
+
+        for (Group& g : p.groups) {
+            g.outside = roots.count(u.find(g.items[0])) != 0;
+        }
+
+        for (const BoneRange& r : ranges) {
+            Pose* pose = roots.count(u.find(r.model)) ? pose_of(r.model) : nullptr;
+            if (pose) {
+                p.settle.push_back(pose);
+            }
+        }
+
+        p.settle_all = !loose.empty();
+    }
+
     return p.groups.size() < 2 ? 0 : -1;
 }
 
@@ -838,18 +866,33 @@ int plan_models(Control& k, Phase& p, std::vector<uint32_t>& models) {
     }
 
     std::sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) { return a.begin < b.begin; });
+    std::vector<uint32_t> linked; // models with a bone under one of another model they are not attached to
     for (const Range& r : ranges) {
+        Pose* const pose = pose_of(r.model);
+        if (pose && parents_in_model(*pose)) {
+            continue;
+        }
+
+        bool inside = true;
         for (uint32_t bone = r.begin; bone < r.end; bone += bone_stride) {
             const uint32_t parent = rd32(m, bone + 0xa8);
             if (!parent || (parent >= r.begin && parent < r.end)) {
                 continue;
             }
 
+            inside = false;
             auto it = std::upper_bound(ranges.begin(), ranges.end(), parent,
                                        [](uint32_t v, const Range& x) { return v < x.begin; });
             if (it != ranges.begin() && parent < (it - 1)->end) {
                 u.join(r.model, (it - 1)->model);
+                if (rd32(m, r.model + 0x74) != (it - 1)->model) {
+                    linked.push_back(r.model);
+                }
             }
+        }
+
+        if (pose && inside) {
+            note_parents_in_model(*pose);
         }
     }
 
@@ -859,6 +902,27 @@ int plan_models(Control& k, Phase& p, std::vector<uint32_t>& models) {
     }
 
     form_groups(p, models, models, costs, u);
+    if (poses_installed()) {
+        std::unordered_map<uint32_t, Group*> by_root;
+        for (Group& g : p.groups) {
+            by_root.emplace(u.find(g.items[0]), &g);
+            g.rest = true;
+        }
+
+        for (uint32_t model : updated) {
+            Group& g = *by_root.at(u.find(model));
+            Pose* pose = pose_of(model);
+            g.rest = g.rest && resting(pose);
+            if (pose) {
+                g.poses.push_back(pose);
+            }
+        }
+
+        for (uint32_t model : linked) {
+            by_root.at(u.find(model))->rest = false;
+        }
+    }
+
     return p.groups.size() < 2 ? 0 : -1;
 }
 
@@ -1217,6 +1281,10 @@ void controls_stand_in(X86* c) {
     std::vector<uint32_t> controls;
     std::vector<ActiveFields> watched;
     const auto start = std::chrono::steady_clock::now();
+    if (poses_installed()) {
+        plan_poses(k, k.cpu.r[R_ECX]);
+    }
+
     const int fallback = plan_controls(k, p, controls, watched);
     const auto planned = std::chrono::steady_clock::now();
     if (fallback < 0 && g_threads == 1) { // the original loop where a parallel run would be: the reference
@@ -1230,13 +1298,26 @@ void controls_stand_in(X86* c) {
 
     count(0, &p, fallback);
     if (fallback >= 0) {
+        settle_poses(k);
         g_original_controls(c);
         return;
     }
 
     if (g_mode == Mode::verify && (++g_calls[0] & (g_verify_every - 1)) == 0) {
-        verify(k, 0, [&] { parallel_controls(k, p, controls, watched); });
+        settle_poses(k);
+        verify(k, 0, [&] {
+            parallel_controls(k, p, controls, watched);
+            settle_samples(k);
+        });
         return;
+    }
+
+    if (p.settle_all) {
+        settle_poses(k);
+    }
+
+    for (Pose* pose : p.settle) {
+        settle_pose(k, *pose);
     }
 
     parallel_controls(k, p, controls, watched);
@@ -1268,12 +1349,19 @@ void models_stand_in(X86* c) {
 
     count(1, &p, fallback);
     if (fallback >= 0) {
+        settle_samples(k);
+        forget_worlds(k, p.scene);
         g_original_models(c);
         return;
     }
 
     if (g_mode == Mode::verify && (++g_calls[1] & (g_verify_every - 1)) == 0) {
-        verify(k, 1, [&] { parallel_models(k, p); });
+        settle_samples(k);
+        forget_worlds(k, p.scene);
+        verify(k, 1, [&] {
+            parallel_models(k, p);
+            settle_poses(k);
+        });
         return;
     }
 
@@ -1361,11 +1449,13 @@ void install_granny_threads(Control& control) {
     }
     g_original_controls = control.replace_entry(control_loop, controls_stand_in);
     g_original_models = control.replace_entry(model_loop, models_stand_in);
+    const char* const poses =
+        g_threads > 1 && install_poses(control, g_mode == Mode::verify) ? ", poses on demand" : "";
     if (g_mode == Mode::verify) {
-        std::fprintf(stderr, "GRANNY_THREADS threads=%u, every %uth update checked against the original in a fork\n",
-                     g_threads, g_verify_every);
+        std::fprintf(stderr, "GRANNY_THREADS threads=%u%s, every %uth update checked against the original in a fork\n",
+                     g_threads, poses, g_verify_every);
     } else {
-        std::fprintf(stderr, "GRANNY_THREADS threads=%u\n", g_threads);
+        std::fprintf(stderr, "GRANNY_THREADS threads=%u%s\n", g_threads, poses);
     }
 }
 }

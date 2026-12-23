@@ -63,6 +63,9 @@ For the PortMaster port of the same version (Linux ARM64 handhelds, which cannot
   and uses the portal up. F7 again moves the portal, **Shift+F7** removes it. `TOWN_PORTAL_KEY : F5` (F1..F12;
   `SACRED_TOWN_PORTAL_KEY` wins) picks another key; the game never sees that key (F8 and F9 are its quick load and
   quick save). The portal is kept with the save game, in `SAVE/GAMExx.portal` beside it. Single player only.
+* `HORSE_KEY : G` / `SACRED_HORSE_KEY=G` (A..Z or F1..F12; off by default): a key for the horseshoe under the hero's
+  portrait. Next to the horse the hero mounts or dismounts, from farther away the hero calls it. The game sees the key
+  too, so pick one it does not use.
 * `QUEST_RUNES : 1` / `SACRED_QUEST_RUNES=1` (off by default): the rune a quest gives follows the hero's build. Each
   rune of the class weighs the level the hero has read its art to plus one, so an art at level 9 comes ten times as
   often as one the hero has not learned, which still comes with its original chance. An art at its highest level

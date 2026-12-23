@@ -54,6 +54,9 @@ locations (`~/Games`, `~/Applications`, `/Applications`, CrossOver bottles' `dri
   quick save). On a Mac the function keys need fn unless "Use F1, F2, etc. keys as standard function keys" is on, and
   macOS keeps some of them for itself (F10 and F11 for Mission Control by default). The portal is kept with the save
   game, in `SAVE/GAMExx.portal` beside it. Single player only.
+* `HORSE_KEY : G` / `SACRED_HORSE_KEY=G` (A..Z or F1..F12; off by default): a key for the horseshoe under the hero's
+  portrait. Next to the horse the hero mounts or dismounts, from farther away the hero calls it. The game sees the key
+  too, so pick one it does not use.
 * `QUEST_RUNES : 1` / `SACRED_QUEST_RUNES=1` (off by default): the rune a quest gives follows the hero's build. Each
   rune of the class weighs the level the hero has read its art to plus one, so an art at level 9 comes ten times as
   often as one the hero has not learned, which still comes with its original chance. An art at its highest level

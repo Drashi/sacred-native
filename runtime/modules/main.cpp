@@ -5,6 +5,7 @@
 #include "resolution.h"
 #include "auto_pickup.h"
 #include "town_portal.h"
+#include "horse_key.h"
 #include "region_kills.h"
 #include "shared_stash.h"
 #include "gamepad_play.h"
@@ -393,6 +394,21 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
+        // HORSE_KEY : G in Settings.cfg (or SACRED_HORSE_KEY=G, which wins): a key for the horseshoe under the portrait
+        // (horse_key.h).
+        std::unique_ptr<sacred::HorseKey> horse_key;
+        {
+            const char* env = std::getenv("SACRED_HORSE_KEY");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "HORSE_KEY");
+            if (const int key = sacred::horse_key(value)) {
+                horse_key = std::make_unique<sacred::HorseKey>(event, key);
+                event("HORSE_KEY on key=" + std::to_string(key));
+            } else if (!value.empty() && value != "0") {
+                event("HORSE_KEY_IGNORED '" + value + "' is not A..Z or F1..F12");
+            }
+        }
+
         // PERSIST_REGION_KILLS : 1 in Settings.cfg (or SACRED_PERSIST_REGION_KILLS=1, which wins): the regions' kill
         // counts are kept with the save game instead of starting over (region_kills.h).
         std::unique_ptr<sacred::RegionKills> region_kills;
@@ -438,7 +454,8 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             };
         }
 
-        // The window host's one input observer: the town portal's key first, then the call trace's mark key.
+        // The window host's one input observer: the horse key (which only watches), the town portal's
+        // key, then the call trace's mark key.
         struct PortalInput {
             sacred::WindowHost* host;
             ~PortalInput() {
@@ -446,24 +463,29 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                     host->set_input_observer({});
                 }
             }
-        } portal_input{town_portal ? host : nullptr};
-        if (town_portal && host) {
+        } portal_input{town_portal || horse_key ? host : nullptr};
+        if ((town_portal || horse_key) && host) {
 #ifdef SACRED_QA
             sacred::CallTrace* const traced = trace.get();
 #else
             void* const traced = nullptr;
 #endif
-            host->set_input_observer([live = town_portal.get(), traced](const sacred::HostEvent& input) {
-                if (live->input(input)) {
-                    return true;
-                }
+            host->set_input_observer(
+                [live = town_portal.get(), horse = horse_key.get(), traced](const sacred::HostEvent& input) {
+                    if (horse) {
+                        horse->input(input);
+                    }
+
+                    if (live && live->input(input)) {
+                        return true;
+                    }
 #ifdef SACRED_QA
-                return traced && traced->input(input);
+                    return traced && traced->input(input);
 #else
-                (void)traced;
-                return false;
+                    (void)traced;
+                    return false;
 #endif
-            });
+                });
         }
 
         sacred::Startup startup(control, loader, environment);
@@ -847,6 +869,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
             if (gamepad) {
                 gamepad->present(sacred::active_control());
+            }
+
+            if (horse_key) {
+                horse_key->present(sacred::active_control());
             }
 
             if (town_portal) {

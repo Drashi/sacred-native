@@ -566,8 +566,7 @@ static void qualify_ground_light(Renderer& renderer) {
     renderer.mesh_write(900, 0, vertices);
     DrawBatch batch;
     batch.ground_light = light;
-    batch.states.push_back(state());
-    batch.states[0].transformed = true;
+    batch.add_state(state(), EveryPart);
     DrawItem item;
     item.target = 60;
     item.primitive = 4;
@@ -617,6 +616,48 @@ static void qualify_ground_light(Renderer& renderer) {
     renderer.destroy_surface(60);
 }
 
+// Draw calls of one batch whose states differ in one part each, and one that goes back to the first state.
+static void qualify_state_parts(Renderer& renderer) {
+    renderer.create_surface(61, 64, 64, RenderFormat::Rgba8);
+    renderer.clear(61, 1, 0xff000000, 1);
+    RenderState now = state();
+    DrawBatch batch;
+    auto draw = [&](unsigned changed, float grey, float top) {
+        DrawItem item;
+        item.target = 61;
+        item.primitive = 5;
+        item.state = changed ? batch.add_state(now, changed) : 0;
+        item.transformed = item.diffuse = true;
+        item.first_vertex = uint32_t(batch.vertices.size());
+        item.vertex_count = 4;
+        for (unsigned i = 0; i < 4; ++i) {
+            RenderVertex v = vertex(i & 1 ? 63.5f : -0.5f, i & 2 ? 63.5f : top, 0.5f, 1, 0, 0);
+            v.diffuse[0] = v.diffuse[1] = v.diffuse[2] = grey;
+            batch.vertices.push_back(v);
+        }
+
+        batch.items.push_back(item);
+    };
+    draw(EveryPart, 0.25f, -0.5f);
+    now.x = now.width = 32;
+    draw(ViewPart, 0.5f, -0.5f); // the right half
+    now.render[27] = 1;
+    now.render[19] = now.render[20] = 2;
+    draw(RasterPart, 0.25f, -0.5f); // added to the right half
+    draw(0, 1.0f, 31.5f);           // the lower half, opaque, with the first state
+    require(batch.rasters.size() == 2 && batch.views.size() == 2 && batch.lights.size() == 1,
+            "a state carries parts that did not change");
+    renderer.draw(batch);
+    const auto pixels = renderer.read(61);
+    auto grey = [&](unsigned x, unsigned y) {
+        return int(pixels[(size_t(y) * 64 + x) * 4]);
+    };
+    require(std::abs(grey(8, 8) - 64) <= 1 && std::abs(grey(48, 8) - 191) <= 2 && grey(8, 48) == 255 &&
+                grey(48, 48) == 255,
+            "the parts of a draw state are mixed up");
+    renderer.destroy_surface(61);
+}
+
 int main() {
     WindowHost host;
     std::exception_ptr failure;
@@ -627,6 +668,7 @@ int main() {
             host.render(window, qualify_scale);
             host.render(window, qualify_inset);
             host.render(window, qualify_ground_light);
+            host.render(window, qualify_state_parts);
             host.destroy_window(window);
         } catch (...) {
             failure = std::current_exception();

@@ -108,7 +108,7 @@ int main() {
 
         { // UV remaps run after the expansion of raw items, on the texture coordinate set they name.
             DrawBatch batch;
-            batch.states.emplace_back();
+            batch.add_state(RenderState{}, EveryPart);
             RenderVertex vertex{};
             vertex.uv[0][0] = 1;
             vertex.uv[0][1] = 0.5f;
@@ -138,7 +138,7 @@ int main() {
         { // Edge extension: a 256-pixel quad with u 0.5 .. 1.5 (a scrolled sky) stretched 100 pixels to the left and 50
             // to the right keeps its texels per pixel; then the UV remap applies.
             DrawBatch batch;
-            batch.states.emplace_back();
+            batch.add_state(RenderState{}, EveryPart);
             auto corner = [](float x, float y, float u, float v) {
                 RenderVertex vertex{};
                 vertex.position[0] = x;
@@ -171,7 +171,7 @@ int main() {
             // 406 pixels to the left, takes u from the vertex x (one texel of an 1836-wide image per pixel), so the
             // pixel at x = 405 samples the image's pixel 405 exactly and v keeps the guest's coordinates.
             DrawBatch batch;
-            batch.states.emplace_back();
+            batch.add_state(RenderState{}, EveryPart);
             auto corner = [](float x, float y, float u, float v) {
                 RenderVertex vertex{};
                 vertex.position[0] = x;

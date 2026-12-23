@@ -187,7 +187,7 @@ private:
         RenderState state;
         bool scene = false;
         uint32_t lights_set = 0;
-        bool state_sent = false; // The pending draw batch already holds this state (cleared by every change).
+        unsigned state_changed = EveryPart; // The parts of the state that the pending draw batch does not hold yet.
     };
     std::map<uint32_t, Device> devices_;
     // Draw calls are decoded into reused storage and appended to the host's pending batch.

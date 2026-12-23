@@ -299,7 +299,7 @@ void DirectDraw::device_texture_state(uint32_t pointer, uint32_t stage, uint32_t
 
     if (texture_state_changes(found->second.state, stage, key, value)) {
         texture_state(found->second.state, stage, key, value);
-        found->second.state_sent = false;
+        found->second.state_changed |= RasterPart;
     }
 }
 
@@ -442,12 +442,13 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
 
     if (slot == 11) {
         auto& matrix = device.state.matrices[transform_index(a[1])];
-        memory.check(uint32_t(a[2]), 64, Read);
-        for (unsigned i = 0; i < 16; ++i) {
-            matrix[i] = scalar(memory.load32(uint32_t(a[2]) + i * 4));
+        std::array<float, 16> next;
+        memory.read(uint32_t(a[2]), next.data(), sizeof next);
+        if (std::memcmp(&matrix, &next, sizeof next)) {
+            matrix = next;
+            device.state_changed |= ViewPart;
         }
 
-        device.state_sent = false;
         return Result{0, {}};
     }
 
@@ -473,7 +474,7 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
         }
 
         auto& state = device.state;
-        device.state_sent = false;
+        device.state_changed |= ViewPart;
         state.x = memory.load32(uint32_t(a[1]));
         state.y = memory.load32(uint32_t(a[1]) + 4);
         state.width = memory.load32(uint32_t(a[1]) + 8);
@@ -496,7 +497,7 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
 
     if (slot == 16) {
         memory.check(uint32_t(a[1]), 68, Read);
-        device.state_sent = false;
+        device.state_changed |= LightPart;
         for (unsigned field = 0; field < 4; ++field) {
             for (unsigned channel = 0; channel < 4; ++channel) {
                 device.state.material[field][channel] =
@@ -524,7 +525,7 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
             return scalar(memory.load32(base + offset));
         };
         auto& light = device.state.lights[a[1]];
-        device.state_sent = false;
+        device.state_changed |= LightPart;
         light.type = type;
         for (unsigned i = 0; i < 4; ++i) {
             light.diffuse[i] = field(4 + i * 4);
@@ -552,14 +553,14 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
         }
 
         device.state.lights[a[1]].enabled = a[2] != 0;
-        device.state_sent = false;
+        device.state_changed |= LightPart;
         return Result{0, {}};
     }
 
     if (slot == 20) {
         if (render_state_changes(device.state, uint32_t(a[1]), uint32_t(a[2]))) {
             render_state(device.state, uint32_t(a[1]), uint32_t(a[2]));
-            device.state_sent = false;
+            device.state_changed |= RasterPart;
         }
 
         return Result{0, {}};
@@ -592,7 +593,6 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
         }
 
         auto& vertices = draw_vertices_;
-        auto& indices = draw_indices_;
         // A plain vertex buffer goes to the renderer thread as the guest's bytes and is expanded there
         // (expand_raw_vertices); a strided one is gathered here.
         const uint32_t fvf = uint32_t(a[2]), count = uint32_t(a[4]);
@@ -622,11 +622,9 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
             vertices.coordinates = raw.coordinates;
         }
 
-        if (slot != 25) {
-            decode_indices(memory, uint32_t(a[5]), uint32_t(a[6]), count, indices);
-        } else {
-            indices.clear();
-        }
+        const uint32_t index_count = slot == 25 ? 0 : uint32_t(a[6]);
+        const uint16_t* const indices =
+            index_count ? checked_indices(memory, uint32_t(a[5]), index_count, count, draw_indices_) : nullptr;
 
         const auto& state = device.state;
         auto& target = surface(device.target);
@@ -686,19 +684,19 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
             stat_last_texture_ = state.textures[0];
         }
 
-        if (!device.state_sent) {
+        if (device.state_changed) {
             ++stat_state_runs_;
         }
 
         host_->draw(target.window, [&](DrawBatch& batch) {
             // A new batch starts without states; one state serves every draw call until the device changes it.
-            if (batch.states.empty() || !device.state_sent || batch_device_ != pointer) {
-                batch.states.push_back(state);
-                device.state_sent = true;
+            if (batch.states.empty() || device.state_changed || batch_device_ != pointer) {
+                batch.add_state(state, batch_device_ != pointer ? EveryPart : device.state_changed);
+                device.state_changed = 0;
                 batch_device_ = pointer;
             }
 
-            DrawItem item;
+            DrawItem& item = batch.items.emplace_back();
             item.target = device.target;
             item.state = uint32_t(batch.states.size() - 1);
             item.primitive = uint32_t(a[1]);
@@ -718,7 +716,7 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
             }
 
             item.first_index = uint32_t(batch.indices.size());
-            item.index_count = uint32_t(indices.size());
+            item.index_count = index_count;
             item.transformed = vertices.transformed;
             item.diffuse = vertices.diffuse;
             item.specular = vertices.specular;
@@ -737,8 +735,10 @@ Result DirectDraw::device_method(unsigned slot, const std::vector<uint64_t>& a) 
             }
 
             batch.vertices.insert(batch.vertices.end(), vertices.vertices.begin(), vertices.vertices.end());
-            batch.indices.insert(batch.indices.end(), indices.begin(), indices.end());
-            batch.items.push_back(item);
+            batch.indices.insert(batch.indices.end(), indices, indices + index_count);
+            claim_ahead(batch.items, 2 * sizeof(DrawItem));
+            claim_ahead(batch.raw, 512);
+            claim_ahead(batch.indices, 256);
         });
         target.gpu_dirty = true;
         return Result{0, {}};

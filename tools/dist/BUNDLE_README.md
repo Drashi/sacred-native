@@ -75,7 +75,9 @@ For the PortMaster port of the same version (Linux ARM64 handhelds, which cannot
   read), and never those runes, nor the Seraphim's Light, to their own class. And for an object whose
   animation it cannot read the original saves a stale value; an absurd speed loaded from it made some chests vanish
   (their bones turned to NaN). Such values are no longer saved, and on load the animation starts as a new object's
-  does. Single player only.
+  does. The Riddle in the Desert can give a quest item without a name, after which the original's quest log takes no
+  quest item of any quest; it takes them again, in saves that already hold such an item too. Single player
+  only.
 * `PERSIST_REGION_KILLS : 1` / `SACRED_PERSIST_REGION_KILLS=1` (off by default): the regions' enemy counters (Tab,
   after the region's name; below 1000 the region's quest appears) are kept with the save game, in
   `SAVE/GAMExx.regionkills` beside it, instead of starting over each time the game starts or goes back to the main

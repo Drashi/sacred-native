@@ -122,8 +122,8 @@ NATIVE_JUMPS[0x0045fbbc] = (0x0045fb68, f"rd32({QUEST_RUNES_ON:#x}u) && "
                                         f"sacred_quest_rune_reject(c->r[6], rd32(c->r[4] + 0x300u), "
                                         f"rd32({QUEST_RUNES_ON:#x}u))")
 # Fixes of the original's bugs (FIX_BUGS, runtime/sacred/native.c): the guest word the runtime sets in a single
-# player game, a bit for each fix (bit 0: the quest runes' class lists, bit 1: the saved animation parameters). It
-# follows the quest runes' word.
+# player game, a bit for each fix (bit 0: the quest runes' class lists, bit 1: the saved animation parameters, bit 2:
+# quest items after one without a name). It follows the quest runes' word.
 FIX_BUGS_ON: Final = 0x01831FD4
 # rune_for_class (0x0045f410) picks from a fixed list per hero class, and five entries name another class's rune
 # (item record +0x6a: the art, whose class mask says who can read it): the Seraphim's list has 0x1521 (Lightning
@@ -146,6 +146,15 @@ NATIVE_STEPS[0x0044fda5] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x
 NATIVE_STEPS[0x0044fdda] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0x3ff0000000000000ull);"
 NATIVE_STEPS[0x0044fe0c] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0);"
 NATIVE_STEPS[0x004500da] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) sacred_animation_load(c->r[4]);"
+# cInventoryEntry::addMainQuestItem (0x005d8280) keeps pairs of item type and name key, and refuses a new pair when an
+# entry has the same type or a key of 0 (compared with EBX, which is 0, not with the new key). The right vase of The
+# Riddle in the Desert (quest 10260) gives item 4609 without a name, so its key is 0 and no quest item of any quest is
+# added after it. With bit 2 on the key test at 0x005d8409 is passed over and only the type counts; the entry with key
+# 0 stays, so a save that already holds one works again. The lookup (0x005d8490: type and key, either may match) has the
+# same mistake: callers that ask for a type alone pass key 0 (the drops at 0x0046f321 and 0x00498144 skip an item the
+# hero already has), and an entry with key 0 answers yes for every type. With bit 2 on key 0 (ESI) matches nothing.
+NATIVE_JUMPS[0x005d8409] = (0x005d840b, f"rd32({FIX_BUGS_ON:#x}u) & 4u")
+NATIVE_JUMPS[0x005d84ae] = (0x005d84b3, f"(rd32({FIX_BUGS_ON:#x}u) & 4u) && !c->r[6]")
 # The shared stash (SHARED_STASH, runtime/modules/shared_stash.h): guest words the runtime writes and the generated
 # code reads, after the bug fixes' word. ON: nonzero in a single player game with the option on. VIEW: 0 while the
 # stash window shows the hero's own stash, else the inventory index of the shared one (0x20, one past the 32 entries

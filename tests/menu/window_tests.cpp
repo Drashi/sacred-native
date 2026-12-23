@@ -398,6 +398,57 @@ static void qualify(const std::string& assets, WindowHost& host) {
     wait_for([&] { return !host.input_state().keys.test('A'); }, "letter up state");
     take();
 
+    // Under a Russian layout the host reports Cyrillic key codes and text, and the guest must see the same virtual key
+    // and character as under a US layout. A Latin layout keeps its own: on AZERTY the key right of Tab is A.
+    auto host_key = [&](uint32_t type, SDL_Scancode scancode, SDL_Keycode sym, uint16_t modifiers) {
+        SDL_Event event{};
+        event.type = type;
+        event.key.windowID = native;
+        event.key.keysym.scancode = scancode;
+        event.key.keysym.sym = sym;
+        event.key.keysym.mod = modifiers;
+        if (SDL_PushEvent(&event) < 0) {
+            throw GuestFault("cannot push a host key");
+        }
+    };
+    const struct {
+        SDL_Scancode scancode;
+        SDL_Keycode sym;
+        uint16_t modifiers;
+        const char* text;
+        uint32_t vk, character;
+        bool latin;
+    } layout_keys[] = {{SDL_SCANCODE_I, 0x448, 0, "\xd1\x88", 'I', 'i', false},
+                       {SDL_SCANCODE_I, 0x448, KMOD_LSHIFT, "\xd0\xa8", 'I', 'I', false},
+                       {SDL_SCANCODE_LEFTBRACKET, 0x445, 0, "\xd1\x85", 219, '[', false},
+                       {SDL_SCANCODE_SLASH, '.', 0, ".", 191, '/', false},
+                       {SDL_SCANCODE_4, '4', KMOD_LSHIFT, ";", '4', '$', false},
+                       {SDL_SCANCODE_Q, 'a', 0, "a", 'A', 'a', true},
+                       {SDL_SCANCODE_Y, 'z', KMOD_LSHIFT, "Z", 'Z', 'Z', true}};
+    for (const auto& key : layout_keys) {
+        host.inject_latin_layout(key.latin);
+        host_key(SDL_KEYDOWN, key.scancode, key.sym, key.modifiers);
+        host.inject_text(native, key.text);
+        host_key(SDL_KEYUP, key.scancode, key.sym, key.modifiers);
+        host.inject_text(native, "z"); // Text without a key press (injected, an input method) stays as it is.
+        std::vector<Seen> seen;
+        wait_for(
+            [&] {
+                for (const Seen& message : take()) {
+                    seen.push_back(message);
+                }
+
+                return !seen.empty() && seen.back().message == 0x102 && seen.back().wparam == 'z';
+            },
+            "layout key messages");
+        if (seen.size() != 4 || seen[0].message != 0x100 || seen[0].wparam != key.vk || seen[1].message != 0x102 ||
+            seen[1].wparam != key.character || seen[2].message != 0x101 || seen[2].wparam != key.vk) {
+            throw GuestFault("a key was read as another layout's: vk " + std::to_string(key.vk));
+        }
+    }
+
+    host.inject_latin_layout(true);
+
     // Button flags belong to the event, a release outside every window still reaches the guest, and a focus loss
     // that makes the host forget a held button releases it for the guest as well.
     host.inject_button(native, 6, 6, 1, true);

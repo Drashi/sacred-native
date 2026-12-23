@@ -70,6 +70,10 @@ For the PortMaster port of the same version (Linux ARM64 handhelds, which cannot
   minutes of play since the last save or load. It waits while an enemy is on the screen, a window is open or a
   cinematic plays. Three saves take turns (`GAME97` to `GAME99`, named AUTOSAVE in the load window); your own saves are
   never written over, nor an autosave you saved over yourself. Single player only.
+* `ITEM_COMPARE : 1` / `SACRED_ITEM_COMPARE=1` (off by default): the tooltip of an item the hero can wear ends with what
+  would change against the one worn now, better in green, worse in red. A range counts as its middle. Where several
+  worn items could make room (rings, two weapons), it is the one the item improves on most. The shield a two-handed
+  weapon displaces is not counted.
 * `QUEST_RUNES : 1` / `SACRED_QUEST_RUNES=1` (off by default): the rune a quest gives follows the hero's build. Each
   rune of the class weighs the level the hero has read its art to plus one, so an art at level 9 comes ten times as
   often as one the hero has not learned, which still comes with its original chance. An art at its highest level

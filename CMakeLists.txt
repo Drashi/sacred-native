@@ -317,6 +317,10 @@ add_executable(autosave_tests tests/process/autosave_tests.cpp runtime/modules/a
 target_link_libraries(autosave_tests PRIVATE sacred_control)
 target_compile_options(autosave_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
 add_test(NAME autosave COMMAND autosave_tests)
+add_executable(item_compare_tests tests/process/item_compare_tests.cpp runtime/modules/item_compare.cpp)
+target_link_libraries(item_compare_tests PRIVATE sacred_control)
+target_compile_options(item_compare_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
+add_test(NAME item_compare COMMAND item_compare_tests)
 add_executable(region_kills_tests tests/process/region_kills_tests.cpp runtime/modules/region_kills.cpp)
 target_link_libraries(region_kills_tests PRIVATE sacred_control)
 target_compile_options(region_kills_tests PRIVATE -Wall -Wextra -Werror -O1 -g1)
@@ -517,7 +521,7 @@ if(SACRED_BUILD_GAME)
     endif()
     add_executable(sacred-native runtime/modules/main.cpp runtime/modules/profiler.cpp runtime/modules/machine.cpp
         runtime/modules/resolution.cpp runtime/modules/auto_pickup.cpp runtime/modules/autosave.cpp
-        runtime/modules/horse_key.cpp
+        runtime/modules/horse_key.cpp runtime/modules/item_compare.cpp
         runtime/modules/town_portal.cpp
         runtime/modules/region_kills.cpp runtime/modules/shared_stash.cpp
         runtime/modules/gamepad_play.cpp

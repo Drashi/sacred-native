@@ -7,6 +7,7 @@
 #include "town_portal.h"
 #include "autosave.h"
 #include "horse_key.h"
+#include "item_compare.h"
 #include "region_kills.h"
 #include "shared_stash.h"
 #include "gamepad_play.h"
@@ -446,6 +447,21 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                 event("AUTOSAVE on minutes=" + std::to_string(minutes));
             } else if (!value.empty() && value != "0") {
                 event("AUTOSAVE_MINUTES_IGNORED '" + value + "' is not 1..120");
+            }
+        }
+
+        // ITEM_COMPARE : 1 in Settings.cfg (or SACRED_ITEM_COMPARE=1, which wins): an item's tooltip also says what it
+        // would change against the worn one (item_compare.h).
+        std::unique_ptr<sacred::ItemCompare> item_compare;
+        {
+            const char* env = std::getenv("SACRED_ITEM_COMPARE");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "ITEM_COMPARE");
+            if (!value.empty() && value != "0") {
+                item_compare = std::make_unique<sacred::ItemCompare>(
+                    event, value == "trace", sacred::read_setting(profile + "/Settings.cfg", "LANGUAGE"));
+                item_compare->bind(control);
+                event("ITEM_COMPARE on");
             }
         }
 

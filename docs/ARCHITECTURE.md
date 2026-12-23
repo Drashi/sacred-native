@@ -45,8 +45,10 @@ guest address to its region and block.
   Jumps inside a region are C `goto`s; everything else goes through the block table. A target that was not translated
   stops the program with its address and the source instruction; there is no fallback decoder.
 - **Registers and flags** live in C locals inside a region (`tools/lift/promote.py`) and are spilled to the guest CPU
-  state at region exits and before calls that can observe them. Flags are computed eagerly; a flag store is dropped only
-  when every path in the region overwrites it before any read (`tests/lift/test_flag_liveness.py`).
+  state at region exits and before calls that can observe them: at each such place those that a path to it has written
+  since the last spill or reload (`tests/lift/test_promote.py`). A module generated with `SACRED_SPILL_CHECK=1` compares
+  the others with the guest state there and stops at a difference. Flags are computed eagerly; a flag store is dropped
+  only when every path in the region overwrites it before any read (`tests/lift/test_flag_liveness.py`).
 - **Native stand-ins.** `NATIVE_CALLS` in `generate.py` routes a few hot functions to hand-written C
   (`runtime/sacred/native.c`, `runtime/granny/native.c`). A stand-in is bound to the exact code bytes it was written
   against and produces the same guest memory writes and integer registers. `SACRED_GRANNY_NATIVE=verify` (granny.dll)

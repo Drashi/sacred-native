@@ -760,7 +760,7 @@ def generate(module: Module) -> list[str]:
               "int sacred_shared_stash_click(uint32_t event);\n"
               "int sacred_shared_stash_refuses(uint32_t ref);\n"
               "uint32_t sacred_record_lru(uint32_t head, uint32_t stamp, uint32_t edx);\n"
-              "extern uint32_t sacred_record_lru_edx;\n")
+              "extern uint32_t sacred_record_lru_edx;\n") + (promote.CHECK_HELPER if promote.CHECK else "")
     declaration = ('struct GeneratedEntry { uint32_t address; void (*function)(X86*); };\n')
 
     shard_called: set[int] = set()

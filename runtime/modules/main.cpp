@@ -5,6 +5,9 @@
 #include "resolution.h"
 #include "auto_pickup.h"
 #include "town_portal.h"
+#include "autosave.h"
+#include "horse_key.h"
+#include "item_compare.h"
 #include "region_kills.h"
 #include "shared_stash.h"
 #include "gamepad_play.h"
@@ -393,6 +396,21 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
+        // HORSE_KEY : G in Settings.cfg (or SACRED_HORSE_KEY=G, which wins): a key for the horseshoe under the portrait
+        // (horse_key.h).
+        std::unique_ptr<sacred::HorseKey> horse_key;
+        {
+            const char* env = std::getenv("SACRED_HORSE_KEY");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "HORSE_KEY");
+            if (const int key = sacred::horse_key(value)) {
+                horse_key = std::make_unique<sacred::HorseKey>(event, key);
+                event("HORSE_KEY on key=" + std::to_string(key));
+            } else if (!value.empty() && value != "0") {
+                event("HORSE_KEY_IGNORED '" + value + "' is not A..Z or F1..F12");
+            }
+        }
+
         // PERSIST_REGION_KILLS : 1 in Settings.cfg (or SACRED_PERSIST_REGION_KILLS=1, which wins): the regions' kill
         // counts are kept with the save game instead of starting over (region_kills.h).
         std::unique_ptr<sacred::RegionKills> region_kills;
@@ -406,6 +424,44 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                 options.save_dir = profile + "/SAVE";
                 region_kills = std::make_unique<sacred::RegionKills>(event, options);
                 event("PERSIST_REGION_KILLS on");
+            }
+        }
+
+        // AUTOSAVE_MINUTES : 10 in Settings.cfg (or SACRED_AUTOSAVE_MINUTES=10, which wins): saves the game after that
+        // much play without a save, away from enemies (autosave.h).
+        std::unique_ptr<sacred::Autosave> autosave;
+        {
+            const char* env = std::getenv("SACRED_AUTOSAVE_MINUTES");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "AUTOSAVE_MINUTES");
+            if (const int minutes = sacred::Autosave::minutes(value)) {
+                sacred::Autosave::Options options;
+                options.interval_ns = uint64_t(minutes) * 60'000'000'000;
+#ifdef SACRED_QA
+                if (const char* seconds = std::getenv("SACRED_AUTOSAVE_SECONDS")) {
+                    options.interval_ns = std::strtoull(seconds, nullptr, 10) * 1'000'000'000;
+                }
+#endif
+                options.save_dir = profile + "/SAVE";
+                autosave = std::make_unique<sacred::Autosave>(event, options);
+                event("AUTOSAVE on minutes=" + std::to_string(minutes));
+            } else if (!value.empty() && value != "0") {
+                event("AUTOSAVE_MINUTES_IGNORED '" + value + "' is not 1..120");
+            }
+        }
+
+        // ITEM_COMPARE : 1 in Settings.cfg (or SACRED_ITEM_COMPARE=1, which wins): an item's tooltip also says what it
+        // would change against the worn one (item_compare.h).
+        std::unique_ptr<sacred::ItemCompare> item_compare;
+        {
+            const char* env = std::getenv("SACRED_ITEM_COMPARE");
+            const std::string value =
+                env ? std::string(env) : sacred::read_setting(profile + "/Settings.cfg", "ITEM_COMPARE");
+            if (!value.empty() && value != "0") {
+                item_compare = std::make_unique<sacred::ItemCompare>(
+                    event, value == "trace", sacred::read_setting(profile + "/Settings.cfg", "LANGUAGE"));
+                item_compare->bind(control);
+                event("ITEM_COMPARE on");
             }
         }
 
@@ -424,10 +480,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
             }
         }
 
-        // Both keep something beside the save games, so both see the files the game opens.
-        if (town_portal || region_kills) {
-            environment.file_opened = [portal = town_portal.get(), kills = region_kills.get()](const std::string& path,
-                                                                                               bool write) {
+        // These keep something beside the save games, so they see the files the game opens.
+        if (town_portal || region_kills || autosave) {
+            environment.file_opened = [portal = town_portal.get(), kills = region_kills.get(),
+                                       saver = autosave.get()](const std::string& path, bool write) {
                 if (portal) {
                     portal->file_opened(path, write);
                 }
@@ -435,10 +491,15 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                 if (kills) {
                     kills->file_opened(path, write);
                 }
+
+                if (saver) {
+                    saver->file_opened(path, write);
+                }
             };
         }
 
-        // The window host's one input observer: the town portal's key first, then the call trace's mark key.
+        // The window host's one input observer: the horse key (which only watches), the town portal's
+        // key, then the call trace's mark key.
         struct PortalInput {
             sacred::WindowHost* host;
             ~PortalInput() {
@@ -446,24 +507,29 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                     host->set_input_observer({});
                 }
             }
-        } portal_input{town_portal ? host : nullptr};
-        if (town_portal && host) {
+        } portal_input{town_portal || horse_key ? host : nullptr};
+        if ((town_portal || horse_key) && host) {
 #ifdef SACRED_QA
             sacred::CallTrace* const traced = trace.get();
 #else
             void* const traced = nullptr;
 #endif
-            host->set_input_observer([live = town_portal.get(), traced](const sacred::HostEvent& input) {
-                if (live->input(input)) {
-                    return true;
-                }
+            host->set_input_observer(
+                [live = town_portal.get(), horse = horse_key.get(), traced](const sacred::HostEvent& input) {
+                    if (horse) {
+                        horse->input(input);
+                    }
+
+                    if (live && live->input(input)) {
+                        return true;
+                    }
 #ifdef SACRED_QA
-                return traced && traced->input(input);
+                    return traced && traced->input(input);
 #else
-                (void)traced;
-                return false;
+                    (void)traced;
+                    return false;
 #endif
-            });
+                });
         }
 
         sacred::Startup startup(control, loader, environment);
@@ -849,12 +915,20 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
                 gamepad->present(sacred::active_control());
             }
 
+            if (horse_key) {
+                horse_key->present(sacred::active_control());
+            }
+
             if (town_portal) {
                 town_portal->present(sacred::active_control());
             }
 
             if (region_kills) {
                 region_kills->present(sacred::active_control());
+            }
+
+            if (autosave) {
+                autosave->present(sacred::active_control());
             }
 
             if (shared_stash) {

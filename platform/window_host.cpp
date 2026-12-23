@@ -1,5 +1,6 @@
 #include "qa.h"
 #include "window_host.h"
+#include "key_layout.h"
 #include "letterbox.h"
 #include "wheel_notches.h"
 #include "display_choice.h"
@@ -818,7 +819,11 @@ void WindowHost::pump(const SDL_Event* initial) {
         case SDL_KEYUP: {
             event.kind = input.type == SDL_KEYDOWN ? HostEventKind::KeyDown : HostEventKind::KeyUp;
             event.window = input.key.windowID;
-            auto key = input.key.keysym.sym;
+            const SDL_Scancode scancode = input.key.keysym.scancode;
+            const bool by_position = !(latin_layout_ ? *latin_layout_ : latin_layout());
+            const SDL_Keycode key = by_position ? us_keycode(scancode, input.key.keysym.sym) : input.key.keysym.sym;
+            // The text event of this press follows it and takes this character; a release ends the pairing.
+            typed_ = by_position && input.type == SDL_KEYDOWN ? us_character(scancode, input.key.keysym.mod) : 0;
             // Alt+Enter toggles host fullscreen and never reaches the guest (neither the press nor its release).
             if (key == SDLK_RETURN && input.type == SDL_KEYDOWN && (input.key.keysym.mod & KMOD_ALT)) {
                 if (!input.key.repeat) {
@@ -999,7 +1004,8 @@ void WindowHost::pump(const SDL_Event* initial) {
         case SDL_TEXTINPUT:
             event.kind = HostEventKind::Text;
             event.window = input.text.windowID;
-            event.text = input.text.text;
+            event.text = typed_ ? std::string(1, typed_) : std::string(input.text.text);
+            typed_ = 0;
             break;
         case SDL_QUIT:
             for (const auto& window : windows_) {

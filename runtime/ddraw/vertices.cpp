@@ -1,4 +1,5 @@
 #include "vertices.h"
+#include <algorithm>
 #include <cstring>
 
 namespace sacred {
@@ -157,24 +158,46 @@ void decode_strided(const Memory& memory, uint32_t fvf, uint32_t address, uint32
     }
 }
 
-void decode_indices(const Memory& memory, uint32_t address, uint32_t count, uint32_t vertices,
-                    std::vector<uint16_t>& result) {
-    result.clear();
+// In blocks of a fixed size, which compilers turn into vector instructions at every optimisation level in use.
+static uint16_t highest_index(const uint16_t* indices, uint32_t count) {
+    uint16_t lanes[16] = {}, highest = 0;
+    uint32_t i = 0;
+    for (; count - i >= 16; i += 16) {
+        for (unsigned k = 0; k < 16; ++k) {
+            lanes[k] = lanes[k] < indices[i + k] ? indices[i + k] : lanes[k];
+        }
+    }
+
+    for (; i < count; ++i) {
+        highest = std::max(highest, indices[i]);
+    }
+
+    for (uint16_t lane : lanes) {
+        highest = std::max(highest, lane);
+    }
+
+    return highest;
+}
+
+const uint16_t* checked_indices(const Memory& memory, uint32_t address, uint32_t count, uint32_t vertices,
+                                std::vector<uint16_t>& copy) {
     if (!count) {
-        return;
+        return nullptr;
     }
 
     memory.check(address, uint64_t(count) * 2, Read);
-    static thread_local std::vector<uint8_t> bytes;
-    bytes.resize(size_t(count) * 2);
-    memory.read(address, bytes.data(), bytes.size());
-    result.resize(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        result[i] = uint16_t(bytes[i * 2]) | uint16_t(bytes[i * 2 + 1]) << 8;
-        if (result[i] >= vertices) {
-            throw GuestFault("D3D index exceeds vertex count");
-        }
+    const uint16_t* indices = reinterpret_cast<const uint16_t*>(memory.host_address(address));
+    if (address & 1) {
+        copy.resize(count);
+        memory.read(address, copy.data(), size_t(count) * 2);
+        indices = copy.data();
     }
+
+    if (highest_index(indices, count) >= vertices) {
+        throw GuestFault("D3D index exceeds vertex count");
+    }
+
+    return indices;
 }
 
 DecodedVertices decode_vertices(const Memory& memory, uint32_t fvf, uint32_t address, uint32_t count) {
@@ -190,8 +213,8 @@ DecodedVertices decode_strided(const Memory& memory, uint32_t fvf, uint32_t addr
 }
 
 std::vector<uint16_t> decode_indices(const Memory& memory, uint32_t address, uint32_t count, uint32_t vertices) {
-    std::vector<uint16_t> result;
-    decode_indices(memory, address, count, vertices, result);
-    return result;
+    std::vector<uint16_t> copy;
+    const uint16_t* indices = checked_indices(memory, address, count, vertices, copy);
+    return {indices, indices + count};
 }
 }

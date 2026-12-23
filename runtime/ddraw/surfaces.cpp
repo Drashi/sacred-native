@@ -42,6 +42,11 @@ std::array<uint32_t, 8> format(PixelFormat pixel) {
 }
 
 DirectDraw::Surface& DirectDraw::surface(uint32_t pointer) {
+    RecentSurface& recent = recent_surface(pointer);
+    if (recent.second && recent.first == pointer) {
+        return *recent.second;
+    }
+
     auto found = surfaces_.find(pointer);
     if (found == surfaces_.end()) {
         char text[160];
@@ -60,6 +65,7 @@ DirectDraw::Surface& DirectDraw::surface(uint32_t pointer) {
         throw GuestFault(text);
     }
 
+    recent = {pointer, &found->second};
     return found->second;
 }
 
@@ -225,6 +231,7 @@ uint32_t DirectDraw::release_surface(uint32_t pointer) {
     }
 
     control_.heap.free(pointer);
+    recent_surface(pointer) = {};
     surfaces_.erase(pointer);
     released_[pointer] = Released{call_return_, com_calls_};
     if (attached) {

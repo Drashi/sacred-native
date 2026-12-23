@@ -169,13 +169,28 @@ void WindowHost::flush_draws() {
         return;
     }
 
-    auto batch = std::make_shared<DrawBatch>(std::move(pending_draws_));
+    // A drawn batch goes back to spare_draws_ with the memory of its vectors, so the guest thread rarely has to grow
+    // (and copy) those of the batch it fills.
+    std::shared_ptr<DrawBatch> batch(new DrawBatch(std::move(pending_draws_)), [this](DrawBatch* drawn) {
+        drawn->clear();
+        {
+            std::lock_guard<std::mutex> lock(spare_mutex_);
+            if (spare_draws_.size() < max_spare_draws) {
+                spare_draws_.push_back(std::move(*drawn));
+            }
+        }
+
+        delete drawn;
+    });
     pending_draws_ = DrawBatch{};
-    pending_draws_.states.reserve(batch->states.size());
-    pending_draws_.items.reserve(batch->items.size());
-    pending_draws_.vertices.reserve(batch->vertices.size());
-    pending_draws_.indices.reserve(batch->indices.size());
-    pending_draws_.raw.reserve(batch->raw.size());
+    {
+        std::lock_guard<std::mutex> lock(spare_mutex_);
+        if (!spare_draws_.empty()) {
+            pending_draws_ = std::move(spare_draws_.back());
+            spare_draws_.pop_back();
+        }
+    }
+
     enqueue([this, id = draw_window_, batch] {
         auto window = windows_.find(id);
         if (window == windows_.end()) {

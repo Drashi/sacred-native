@@ -19,21 +19,30 @@ struct RenderLight {
     float range = 0, falloff = 0, attenuation[3]{}, theta = 0, phi = 0;
     bool enabled = false;
 };
-struct RenderState {
+// The device state in the parts that change together: a draw call that follows a change of one part does not carry the
+// others again.
+struct RasterState {
     std::array<uint32_t, 153> render{};
     std::array<std::array<uint32_t, 25>, 2> stages{};
+};
+struct ViewState {
     std::array<std::array<float, 16>, 5> matrices{};
-    std::array<uint32_t, 2> textures{};
     uint32_t x = 0, y = 0, width = 0, height = 0;
     float min_z = 0, max_z = 1;
+};
+struct LightState {
     std::array<std::array<float, 4>, 4> material{};
     float power = 0;
     std::array<RenderLight, 8> lights{};
+};
+enum StatePart : unsigned { RasterPart = 1, ViewPart = 2, LightPart = 4, EveryPart = 7 };
+struct RenderState : RasterState, ViewState, LightState {
+    std::array<uint32_t, 2> textures{};
     bool transformed = false, diffuse = false, specular = false;
 };
 // Draw calls reach the renderer in batches. The vertices and indices of a batch are shared; the indices of an item
 // are relative to its first vertex. An item takes its textures and vertex-format flags from itself, everything else
-// from states[state] (the same fields inside that RenderState are ignored).
+// from the parts states[state] names.
 // Texture coordinates rewritten on the renderer thread after the vertices are expanded: uv[set] = uv[set] * scale +
 // offset (a texture drawn from a part of a larger one, runtime/ddraw/menu_backdrops.h).
 // edge: before that, the item's leftmost vertices (pre-transformed positions) move edge[0] pixels left and its
@@ -100,15 +109,74 @@ struct GroundLight {
     std::vector<uint8_t> ramp;   // 256 * 3
     std::vector<int32_t> lights; // x, y, radius each, at most 1024
 };
+// A state of a batch: the places of its parts.
+struct DrawState {
+    uint32_t raster = 0, view = 0, light = 0;
+};
+// The memory of a batch goes back and forth between the guest thread, which fills it, and the renderer thread, so each
+// cache line has to be claimed from the other core at the first write to it. This asks for the lines of the next
+// `bytes` behind the end of `v`, within its capacity, so that the draw call that writes them does not wait.
+template <class T> void claim_ahead(const std::vector<T>& v, size_t bytes) {
+    const char* at = reinterpret_cast<const char*>(v.data() + v.size());
+    const size_t room = (v.capacity() - v.size()) * sizeof(T);
+    for (size_t i = 0; i < bytes && i < room; i += 64) {
+#ifdef __x86_64__
+        __asm__ volatile("prefetchw %0" : : "m"(at[i])); // __builtin_prefetch asks for a shared line on x86-64
+#else
+        __builtin_prefetch(at + i, 1);
+#endif
+    }
+}
+
 struct DrawBatch {
     GroundLight ground_light; // for the items with mesh_lit
     std::vector<MeshRange> mesh_ranges;
     std::vector<float> skin_rows; // vec4 each
-    std::vector<RenderState> states;
+    std::vector<RasterState> rasters;
+    std::vector<ViewState> views;
+    std::vector<LightState> lights;
+    std::vector<DrawState> states;
     std::vector<DrawItem> items;
     std::vector<RenderVertex> vertices;
     std::vector<uint16_t> indices;
     std::vector<uint8_t> raw;
+
+    // Adds a state that differs from the last one in the parts `changed`, and returns its index.
+    uint32_t add_state(const RenderState& state, unsigned changed) {
+        if (states.empty()) {
+            changed = EveryPart;
+        }
+
+        if (changed & RasterPart) {
+            rasters.push_back(state);
+        }
+
+        if (changed & ViewPart) {
+            views.push_back(state);
+        }
+
+        if (changed & LightPart) {
+            lights.push_back(state);
+        }
+
+        states.push_back({uint32_t(rasters.size() - 1), uint32_t(views.size() - 1), uint32_t(lights.size() - 1)});
+        return uint32_t(states.size() - 1);
+    }
+
+    // Empties the batch and keeps its memory for the next one.
+    void clear() {
+        ground_light = GroundLight{};
+        mesh_ranges.clear();
+        skin_rows.clear();
+        rasters.clear();
+        views.clear();
+        lights.clear();
+        states.clear();
+        items.clear();
+        vertices.clear();
+        indices.clear();
+        raw.clear();
+    }
 };
 // The layout of a D3D7 flexible vertex format the renderer takes: its stride in bytes, 0 for one it does not.
 struct FvfLayout {
@@ -167,7 +235,7 @@ public:
     void draw(uint32_t target, const RenderState& state, uint32_t primitive, const std::vector<RenderVertex>& vertices,
               const std::vector<uint16_t>& indices) {
         DrawBatch batch;
-        batch.states.push_back(state);
+        batch.add_state(state, EveryPart);
         batch.vertices = vertices;
         batch.indices = indices;
         DrawItem item;

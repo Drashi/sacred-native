@@ -65,8 +65,14 @@ public:
         }
     }
 
-    uint32_t load32(uint32_t address) const;
-    void store32(uint32_t address, uint32_t value);
+    // Every supported host is little-endian, as the guest.
+    uint32_t load32(uint32_t address) const {
+        uint32_t value;
+        read(address, &value, sizeof value);
+        return value;
+    }
+
+    void store32(uint32_t address, uint32_t value) { write(address, &value, sizeof value); }
     uint8_t permissions(uint32_t address) const;
     uint64_t reserved_below(uint32_t limit) const;
     // One byte per guest page: `committed` | permissions, 0 for an uncommitted page. A requested permission set is

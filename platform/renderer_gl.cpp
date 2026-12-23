@@ -122,6 +122,8 @@ class GlRenderer final : public Renderer {
         GLuint framebuffer = 0;
         unsigned stencil_bits = 0;
         RenderState state;
+        const DrawBatch* batch = nullptr; // Where `state` comes from while that batch is drawn, and its parts there.
+        DrawState parts;
         bool transformed = false, diffuse = false, specular = false;
         std::array<GLuint, 2> texture{};
         std::array<GLint, 2> bound{};
@@ -1140,11 +1142,14 @@ public:
     }
 
     // Brings the GL context from applied_ to the state of one draw call.
-    void apply(const DrawItem& item, const RenderState& state, const Surface& value) {
+    void apply(const DrawItem& item, const DrawBatch& batch, const Surface& value) {
+        const RasterState& raster = batch.rasters[batch.states[item.state].raster];
+        const ViewState& view = batch.views[batch.states[item.state].view];
+        const LightState& lit = batch.lights[batch.states[item.state].light];
         auto& old = applied_.state;
         const bool all = !applied_.valid;
-        const auto& rs = state.render;
-        if (!value.framebuffer || !state.width || !state.height) {
+        const auto& rs = raster.render;
+        if (!value.framebuffer || !view.width || !view.height) {
             throw GuestFault("invalid D3D drawing target or viewport");
         }
 
@@ -1166,12 +1171,12 @@ public:
             applied_.unit = GL_TEXTURE0;
         }
 
-        if (all || retarget || state.x != old.x || state.y != old.y || state.width != old.width ||
-            state.height != old.height) {
+        if (all || retarget || view.x != old.x || view.y != old.y || view.width != old.width ||
+            view.height != old.height) {
             // The transformed-vertex mapping uses the guest viewport; only the rasterized area scales.
             const GLint k = GLint(value.scale);
-            glViewport(GLint(state.x) * k, GLint(state.y) * k, GLsizei(state.width) * k, GLsizei(state.height) * k);
-            glUniform4f(uniform("viewport"), state.x, state.y, state.width, state.height);
+            glViewport(GLint(view.x) * k, GLint(view.y) * k, GLsizei(view.width) * k, GLsizei(view.height) * k);
+            glUniform4f(uniform("viewport"), view.x, view.y, view.width, view.height);
         }
 
         if (all || fit_.bias != applied_.bias) {
@@ -1179,11 +1184,11 @@ public:
             applied_.bias = fit_.bias;
         }
 
-        if (all || state.min_z != old.min_z || state.max_z != old.max_z) {
+        if (all || view.min_z != old.min_z || view.max_z != old.max_z) {
 #ifdef SACRED_GLES
-            glDepthRangef(state.min_z, state.max_z);
+            glDepthRangef(view.min_z, view.max_z);
 #else
-            glDepthRange(state.min_z, state.max_z);
+            glDepthRange(view.min_z, view.max_z);
 #endif
         }
 
@@ -1264,8 +1269,8 @@ public:
 
         static const char* const matrices[] = {"world", "view", "projection", "texMatrix0", "texMatrix1"};
         for (unsigned i = 0; i < 5; ++i) {
-            if (all || state.matrices[i] != old.matrices[i]) {
-                glUniformMatrix4fv(uniform(matrices[i]), 1, GL_FALSE, state.matrices[i].data());
+            if (all || view.matrices[i] != old.matrices[i]) {
+                glUniformMatrix4fv(uniform(matrices[i]), 1, GL_FALSE, view.matrices[i].data());
             }
         }
 
@@ -1281,12 +1286,12 @@ public:
             integer("hasSpecular", item.specular);
         }
 
-        if (all || state.material != old.material) {
-            glUniform4fv(uniform("material[0]"), 4, state.material[0].data());
+        if (all || lit.material != old.material) {
+            glUniform4fv(uniform("material[0]"), 4, lit.material[0].data());
         }
 
-        if (all || state.power != old.power) {
-            scalar("power", state.power);
+        if (all || lit.power != old.power) {
+            scalar("power", lit.power);
         }
 
         // Names built once; their addresses are the cache keys.
@@ -1301,12 +1306,12 @@ public:
 
             return names;
         }();
-        if (state.lights.size() > light_names.size()) {
+        if (lit.lights.size() > light_names.size()) {
             throw GuestFault("unqualified D3D light count");
         }
 
-        for (unsigned i = 0; i < state.lights.size(); ++i) {
-            const auto& light = state.lights[i];
+        for (unsigned i = 0; i < lit.lights.size(); ++i) {
+            const auto& light = lit.lights[i];
             if (!all && same(light, old.lights[i])) {
                 continue;
             }
@@ -1322,8 +1327,8 @@ public:
             glUniform4f(uniform(name[7].c_str()), light.range, light.falloff, light.theta, light.phi);
         }
 
-        if (all || state.stages != old.stages) {
-            for (const auto& stage : state.stages) {
+        if (all || raster.stages != old.stages) {
+            for (const auto& stage : raster.stages) {
                 for (unsigned op : {1u, 4u}) {
                     if (stage[op] < 1 || stage[op] > 16) {
                         throw GuestFault("unqualified D3D texture operation");
@@ -1337,12 +1342,12 @@ public:
                 }
             }
 
-            glUniform2i(uniform("texCount"), state.stages[0][24], state.stages[1][24]);
+            glUniform2i(uniform("texCount"), raster.stages[0][24], raster.stages[1][24]);
             static const char* const uniforms[] = {"colorOp",   "alphaOp",   "colorArg1", "colorArg2",
                                                    "alphaArg1", "alphaArg2", "coordinate"};
             const unsigned states[] = {1, 4, 2, 3, 5, 6, 11};
             for (unsigned i = 0; i < 7; ++i) {
-                GLint values[2] = {GLint(state.stages[0][states[i]]), GLint(state.stages[1][states[i]])};
+                GLint values[2] = {GLint(raster.stages[0][states[i]]), GLint(raster.stages[1][states[i]])};
                 if (i == 6 && (values[0] > 1 || values[1] > 1)) {
                     throw GuestFault("unqualified generated texture coordinates");
                 }
@@ -1370,7 +1375,7 @@ public:
                 continue;
             }
 
-            const auto& ts = state.stages[stage];
+            const auto& ts = raster.stages[stage];
             if ((ts[16] != 1 && ts[16] != 2) || (ts[17] != 1 && ts[17] != 2) || (ts[24] && ts[24] != 2)) {
                 throw GuestFault("unqualified D3D texture filtering or transform");
             }
@@ -1403,7 +1408,22 @@ public:
 
         applied_.framebuffer = value.framebuffer;
         applied_.stencil_bits = value.stencil_bits;
-        applied_.state = state;
+        const DrawState& parts = batch.states[item.state];
+        const bool other = all || applied_.batch != &batch;
+        if (other || applied_.parts.raster != parts.raster) {
+            static_cast<RasterState&>(old) = raster;
+        }
+
+        if (other || applied_.parts.view != parts.view) {
+            static_cast<ViewState&>(old) = view;
+        }
+
+        if (other || applied_.parts.light != parts.light) {
+            static_cast<LightState&>(old) = lit;
+        }
+
+        applied_.batch = &batch;
+        applied_.parts = parts;
         applied_.transformed = item.transformed;
         applied_.diffuse = item.diffuse;
         applied_.specular = item.specular;
@@ -1429,7 +1449,7 @@ public:
         std::array<uint8_t, 2> clamp{};
         bool operator!=(const ItemFit& other) const { return bias != other.bias || clamp != other.clamp; }
     } fit_;
-    ItemFit fit(const DrawBatch& batch, const DrawItem& item, const RenderState& state, const Surface& target) {
+    ItemFit fit(const DrawBatch& batch, const DrawItem& item, const RasterState& state, const Surface& target) {
         ItemFit result;
         if (target.scale == 1) {
             return result;
@@ -1534,6 +1554,7 @@ public:
             return;
         }
 
+        applied_.batch = nullptr;
         current();
         shaders();
         glBindVertexArray(vao_);
@@ -1547,7 +1568,6 @@ public:
         }
 
         const GLenum modes[] = {GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN};
-        const RenderState* state = nullptr;
         const DrawItem* previous = nullptr;
         GLuint bound_vao = vao_;  // ground meshes keep theirs bound across consecutive mesh draws
         bool ground_sent = false; // this batch's ground light is in the uniforms
@@ -1606,9 +1626,8 @@ public:
                         previous->target != item.target || previous->textures != item.textures ||
                         previous->transformed != item.transformed || previous->diffuse != item.diffuse ||
                         previous->specular != item.specular || fitted != fit_) {
-                        state = &batch.states[item.state];
                         fit_ = fitted;
-                        apply(item, *state, target);
+                        apply(item, batch, target);
                     }
 
                     previous = &item;
@@ -1732,7 +1751,7 @@ public:
                 Surface& target = surface(item.target);
                 ItemFit fitted;
                 if (!item.skin_mesh) {
-                    fitted = fit(batch, item, batch.states[item.state], target);
+                    fitted = fit(batch, item, batch.rasters[batch.states[item.state].raster], target);
                 } else if (target.scale != 1) {
                     fitted.clamp = item.mesh_clamp;
                 }
@@ -1742,9 +1761,8 @@ public:
                     previous->target != item.target || previous->textures != item.textures ||
                     previous->transformed != item.transformed || previous->diffuse != item.diffuse ||
                     previous->specular != item.specular || fitted != fit_) {
-                    state = &batch.states[item.state];
                     fit_ = fitted;
-                    apply(item, *state, target);
+                    apply(item, batch, target);
                 }
 
                 previous = &item;

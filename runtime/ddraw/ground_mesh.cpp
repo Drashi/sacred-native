@@ -720,14 +720,14 @@ void GroundMesh::draw_ground(Control& control, uint32_t device_pointer) {
                 if (own_state) {
                     // Once per batch (a full batch is queued and the next one starts empty).
                     if (!base_sent || batch.items.empty()) {
-                        batch.states.push_back(base_state_);
-                        device.state_sent = false;
+                        base_index = batch.add_state(base_state_, EveryPart);
+                        device.state_changed = EveryPart;
                         base_sent = true;
-                        base_index = uint32_t(batch.states.size() - 1);
                     }
-                } else if (batch.states.empty() || !device.state_sent || dd_.batch_device_ != device_pointer) {
-                    batch.states.push_back(device.state);
-                    device.state_sent = true;
+                } else if (batch.states.empty() || device.state_changed || dd_.batch_device_ != device_pointer) {
+                    batch.add_state(device.state,
+                                    dd_.batch_device_ != device_pointer ? EveryPart : device.state_changed);
+                    device.state_changed = 0;
                     dd_.batch_device_ = device_pointer;
                 }
 

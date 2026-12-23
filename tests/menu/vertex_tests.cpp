@@ -71,14 +71,44 @@ int main() {
         CHECK(decode_indices(memory, base + 512, 3, 2) == indices);
         memory.store32(base + 512, 0x00020000);
         reject([&] { decode_indices(memory, base + 512, 3, 2); });
+        for (uint32_t i = 0; i < 10; ++i) { // an odd address, only the last index at the bound
+            memory.store32(base + 513 + i * 4, i == 9 ? 0x00140013 : 0x00130000);
+        }
+
+        CHECK(decode_indices(memory, base + 513, 20, 21).back() == 20);
+        reject([&] { decode_indices(memory, base + 513, 20, 20); });
         reject([&] { decode_vertices(memory, 0x10000 | 0x1c4, base, 1); });
         reject([&] { decode_vertices(memory, 0x116, base, 1); });
         reject([&] { decode_vertices(memory, 0x244, base + 4092, 1); });
         memory.protect(base, 4096, Read, "vertices");
         CHECK(decode_vertices(memory, 0x244, base, 1).vertices[0].uv[1][0] == 0.25f);
+        { // A cleared batch draws from its old memory: nothing of the earlier draw is left in the expanded vertices.
+            DrawBatch batch;
+            auto expand = [&](uint32_t fvf, const std::vector<uint32_t>& words) {
+                batch.clear();
+                DrawItem item;
+                item.vertex_count = 1;
+                item.raw_fvf = fvf;
+                batch.items = {item};
+                batch.raw.resize(words.size() * 4);
+                std::memcpy(batch.raw.data(), words.data(), batch.raw.size());
+                expand_raw_vertices(batch);
+                CHECK(batch.vertices.size() == 1);
+                return batch.vertices[0];
+            };
+            for (int round = 0; round < 3; ++round) {
+                const RenderVertex full = expand(0x2c4, {bits(1), bits(2), bits(3), bits(4), 0x01020304, 0x05060708,
+                                                         bits(5), bits(6), bits(7), bits(8)});
+                CHECK(full.uv[1][1] == 8 && full.specular[3] > 0 && full.position[3] == 4);
+                const RenderVertex bare = expand(0x2, {bits(1), bits(2), bits(3)});
+                CHECK(bare.uv[0][0] == 0 && bare.uv[1][1] == 0 && bare.specular[3] == 0);
+                CHECK(bare.position[3] == 1 && bare.diffuse[0] == 1);
+            }
+        }
+
         { // UV remaps run after the expansion of raw items, on the texture coordinate set they name.
             DrawBatch batch;
-            batch.states.emplace_back();
+            batch.add_state(RenderState{}, EveryPart);
             RenderVertex vertex{};
             vertex.uv[0][0] = 1;
             vertex.uv[0][1] = 0.5f;
@@ -108,7 +138,7 @@ int main() {
         { // Edge extension: a 256-pixel quad with u 0.5 .. 1.5 (a scrolled sky) stretched 100 pixels to the left and 50
             // to the right keeps its texels per pixel; then the UV remap applies.
             DrawBatch batch;
-            batch.states.emplace_back();
+            batch.add_state(RenderState{}, EveryPart);
             auto corner = [](float x, float y, float u, float v) {
                 RenderVertex vertex{};
                 vertex.position[0] = x;
@@ -141,7 +171,7 @@ int main() {
             // 406 pixels to the left, takes u from the vertex x (one texel of an 1836-wide image per pixel), so the
             // pixel at x = 405 samples the image's pixel 405 exactly and v keeps the guest's coordinates.
             DrawBatch batch;
-            batch.states.emplace_back();
+            batch.add_state(RenderState{}, EveryPart);
             auto corner = [](float x, float y, float u, float v) {
                 RenderVertex vertex{};
                 vertex.position[0] = x;

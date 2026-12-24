@@ -20,11 +20,23 @@ Sacred look, render scale, HD textures), each with a line on what it does; a cha
 `Settings.cfg` at once. A new profile starts fullscreen at the display's size, at the display's refresh rate, with
 render scale 2x and HD textures 2x.
 
+The Language section has independent text and voice choices. **Default** keeps embedded English text or installed
+voices respectively. Use **Add...** to import a translated `global.res` or `sound.pak`. Choose its language and press
+Import; Sacred Native validates and keeps a private copy in the profile, asks before replacing an existing pack, and
+selects it. No manual copying into the game or app is needed. Restart the game after changing a language.
+The app does not include or download translations.
+
 No code of the game is part of this download either: the first start (and the first after an update) translates the
 game from your own `Sacred.exe`, `granny.dll` and `tincat2.dll` with the bundled translator (`source/`, `python/`)
-and the system's clang (Xcode's command line tools), or the bundled Zig when they are missing; about three minutes on
+and the system's clang (Xcode's command line tools), or downloads Zig automatically when they are missing; about three minutes on
 an Apple M-series machine, into
 `~/Library/Application Support/Sacred Native/game-module/libsacred_game.dylib`. Later starts reuse it at once.
+
+The compiler download needs an internet connection only when a rebuild is necessary and no suitable compiler is
+available. Its version and SHA-256 are pinned; it is kept in
+`~/Library/Application Support/Sacred Native/toolchains`, outside the app. A failed download can be retried with Play.
+An already prepared game module runs offline without requiring a compiler. No Homebrew, GCC or Xcode installation
+is required. An optional offline bundle includes the compiler too.
 
 The app is ad-hoc signed, not notarized, so Gatekeeper blocks it while the download quarantine flag is set.
 
@@ -173,8 +185,8 @@ and may start with `~/`, and a relative one is read from the working directory, 
 * `Contents/MacOS`: `sacred-launcher` (the window the app starts), `sacred-gold` (terminal; a link to
   `Contents/Resources/sacred-gold`), `sacred-native` (the runtime; it loads the game module built on your machine).
   `Contents/Frameworks`: the libraries (see `Contents/Resources/licenses/BUNDLED_LIBRARIES.txt`).
-  `Contents/Resources`: `source/`, `python/`, `zig/`, `menu-backgrounds/`, `tools/`, `licenses/`, this file.
-* Bundled: FFmpeg (LGPL, WMV/WMA only), SDL2 (zlib), FreeType (FTL), the Bochs softfloat library (LGPL-2.1+), Zig (MIT)
+  `Contents/Resources`: `source/`, `python/`, optional `zig/`, `menu-backgrounds/`, `tools/`, `licenses/`, this file.
+* Bundled: FFmpeg (LGPL, WMV/WMA only), SDL2 (zlib), FreeType (FTL), the Bochs softfloat library (LGPL-2.1+), optional Zig (MIT)
   and CPython (PSF) for the first-start build. Everything else comes from macOS itself.
 
 FFmpeg is linked dynamically: `Contents/Frameworks/libav*.dylib` and `libsw*.dylib` there can be replaced by your own

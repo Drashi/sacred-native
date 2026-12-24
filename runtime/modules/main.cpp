@@ -468,6 +468,10 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
 
         sacred::Startup startup(control, loader, environment);
         startup.bind();
+        const sacred::LocalizationOptions localization{
+            sacred::read_setting(startup.read_path("Settings.cfg").string(), "LANGUAGE"), event};
+        sacred::select_localized_sound(
+            startup, {sacred::read_setting(startup.read_path("Settings.cfg").string(), "AUDIO_LANGUAGE"), event});
         if (shared_stash) {
             // The button's picture: one more texture in a copy of PAK/texture03.pak the game then reads.
             const std::string pak = profile + "/shared-stash-texture03.pak";
@@ -538,6 +542,7 @@ int run_guest(int argc, char** argv, sacred::WindowHost* host) {
         }
 
         sacred::Menu menu(control, loader, profile, host, &startup);
+        menu.localization(localization);
         if (!stop) {
             menu.bind();
         }

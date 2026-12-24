@@ -316,7 +316,12 @@ private:
         }
     }
 
-    std::unique_ptr<XmlTreeNode> element() {
+    std::unique_ptr<XmlTreeNode> element(size_t depth) {
+        // Bound parsing and the recursive destruction of a partially built configuration tree.
+        if (depth >= 256) {
+            fail("element nesting exceeds 256 levels");
+        }
+
         const uint32_t line = line_;
         expect("<");
         auto made = node(XmlTreeNode::Element, line);
@@ -351,7 +356,7 @@ private:
             made->attributes.emplace_back(std::move(key), quoted_value(true));
         }
 
-        content(*made);
+        content(*made, depth);
         expect("</");
         if (name() != made->name) {
             fail("end tag does not match '" + made->name + "'");
@@ -362,7 +367,7 @@ private:
         return made;
     }
 
-    void content(XmlTreeNode& parent) {
+    void content(XmlTreeNode& parent, size_t depth) {
         XmlTreeNode* text = nullptr; // adjacent character data and references form one text node
         for (;;) {
             if (at_ >= text_.size()) {
@@ -392,7 +397,7 @@ private:
             } else if (starts("<?") || starts("<!")) {
                 fail("unsupported markup in content");
             } else if (peek() == '<') {
-                parent.children.push_back(element());
+                parent.children.push_back(element(depth + 1));
                 text = nullptr;
             } else {
                 if (!text) {
@@ -447,7 +452,7 @@ private:
             fail("no root element");
         }
 
-        document_.children.push_back(element());
+        document_.children.push_back(element(0));
         misc(document_.children);
         if (at_ != text_.size()) {
             fail("content after the root element");

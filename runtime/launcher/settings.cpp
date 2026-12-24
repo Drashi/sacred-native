@@ -43,6 +43,17 @@ bool same_value(const std::string& a, const std::string& b) {
 int number(const std::string& text) {
     return all_digits(text) ? int(std::stol(text)) : -1;
 }
+
+std::string language_label(const std::string& value) {
+    for (const auto& name : language_names()) {
+        if (same_value(value, name.value)) {
+            return name.label;
+        }
+    }
+
+    return value;
+}
+
 }
 
 // ------------------------------------------------------------------------------------------------------ the file
@@ -90,6 +101,7 @@ bool SettingsFile::save(const std::filesystem::path& file) const {
         }
 
         out << text();
+        out.close();
         if (!out) {
             return false;
         }
@@ -98,10 +110,12 @@ bool SettingsFile::save(const std::filesystem::path& file) const {
     std::error_code status;
     std::filesystem::rename(partial, file, status);
     if (status) {
-        std::filesystem::remove(partial, status);
+        std::error_code cleanup;
+        std::filesystem::remove(partial, cleanup);
+        return false;
     }
 
-    return !status;
+    return true;
 }
 
 std::string SettingsFile::get(const std::string& key) const {
@@ -150,7 +164,7 @@ void SettingsFile::set(const std::string& key, const std::string& value) {
 
 // --------------------------------------------------------------------------------------------------- the options
 size_t Option::index_of(const std::string& value) const {
-    if (value.empty()) {
+    if (value.empty() || (!choices.empty() && same_value(value, choices.front().value))) {
         return 0;
     }
 
@@ -171,6 +185,26 @@ size_t Option::index_of(const std::string& value) const {
 
 const std::vector<Option>& options() {
     static const std::vector<Option> list = {
+        {"LANGUAGE",
+         Section::language,
+         "Text language",
+         "Menus, dialogue and quest text. Default uses the English text built into the game. Add... opens the system "
+         "file browser: choose global.res, usually in scripts/<language>/global.res (e.g. scripts/it/global.res), "
+         "and select its language. "
+         "The app keeps a copy; changes apply on the next game start.",
+         {{"EMBEDDED", "Default"}},
+         {},
+         "EMBEDDED"},
+        {"AUDIO_LANGUAGE",
+         Section::language,
+         "Voice language",
+         "In-game voices and sound effects. Default uses the audio already installed with the game. Add... opens the "
+         "system file browser: choose sound.pak, usually in PAK/sound.pak, and select its language. "
+         "The app keeps a copy. Applies on the "
+         "next game start.",
+         {{"", "Default"}},
+         {},
+         ""},
         {"FPS_LIMIT",
          Section::display,
          "Frame rate limit",
@@ -316,6 +350,8 @@ const char* section_title(Section section) {
         return "Graphics";
     case Section::gameplay:
         return "Gameplay";
+    case Section::language:
+        return "Language";
     }
 
     return "";
@@ -447,6 +483,16 @@ std::string summary(const SettingsFile& settings, const ScreenSize& size, bool f
 
     if (choice("GAMEPAD") == 1) {
         text += ", controller";
+    }
+
+    for (const auto& entry : {std::make_pair("LANGUAGE", "text: "), std::make_pair("AUDIO_LANGUAGE", "voices: ")}) {
+        const auto value = settings.get(entry.first);
+        if (!value.empty()) {
+            const auto& option = *find_option(entry.first);
+            const auto index = option.index_of(value);
+            text += std::string(", ") + entry.second +
+                    (index < option.choices.size() ? option.choices[index].label : language_label(value));
+        }
     }
 
     return text;

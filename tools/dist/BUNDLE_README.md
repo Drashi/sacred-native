@@ -24,13 +24,22 @@ render scale, HD textures), each with a line on what
 it does; a change is written into the profile's `Settings.cfg` at once. A new profile starts fullscreen at the
 display's size, at the display's refresh rate, with render scale 2x and HD textures 2x.
 
+The Language section has independent text and voice choices. **Default** keeps embedded English text or installed
+voices respectively. Use **Add...** to import a translated `global.res` or `sound.pak`. Choose its language and press
+Import; Sacred Native validates and keeps a private copy in the profile, asks before replacing an existing pack, and
+selects it. No manual copying into the game directory is needed. Restart the game after changing a language.
+The bundle does not include or download translations.
+
 **First start:** this download contains no code of the game either. The first time you press Play the launcher
 translates the game from your own `Sacred.exe`, `granny.dll` and `tincat2.dll` and compiles it (a few minutes, with a
 progress bar; about 5 minutes on 6 ARM cores). The result is kept in
 `${XDG_DATA_HOME:-~/.local/share}/Sacred Native/game-module` and reused; it is built again only after an update.
 The bundle carries what this needs: the translator and its recipe (`source/`: addresses and lengths of the game's
 instructions, no byte of the game) and a Python (`python/`, its standard library only). It compiles with your system's C
-compiler (`cc`, gcc or clang; `CC=...` picks another) and, when there is none, with the bundled Zig (`zig/`).
+compiler (`cc`, gcc or clang; `CC=...` picks another). If no suitable compiler is available, it downloads the pinned
+Zig automatically into `${XDG_DATA_HOME:-~/.local/share}/Sacred Native/toolchains`. The download is checked by SHA-256
+and can be retried after a network failure. No manual compiler installation is needed; an optional offline bundle
+includes Zig. An already prepared game module runs offline without checking for a compiler.
 
 From a terminal the same happens with
 
@@ -40,7 +49,7 @@ The path is remembered. Without an argument the launcher tries `$SACRED_GOLD_DIR
 locations (`~/GOG Games`, `~/Games`, Wine `drive_c`, Steam, `/opt`), and otherwise prints how to pass it.
 
 For the PortMaster port of the same version (Linux ARM64 handhelds, which cannot build the game module themselves),
-`./sacred-gold --export-handheld DIR "/path/to/Sacred Gold"` builds it for aarch64 with the bundled Zig and writes
+`./sacred-gold --export-handheld DIR "/path/to/Sacred Gold"` builds it for aarch64, preparing Zig when needed, and writes
 `DIR/sacrednative/game-module/`; copy that folder into the handheld's `ports/sacrednative/`.
 
 * Profile (settings, saves): `${XDG_DATA_HOME:-~/.local/share}/Sacred Native/Sacred Gold` (`--profile DIR` or `$SACRED_PROFILE` to change).
@@ -179,9 +188,9 @@ and may start with `~/`, and a relative one is read from the working directory, 
 ## Contents and dependencies
 
 * `sacred-launcher` (window), `sacred-gold` (terminal), `sacred-native` (the runtime; it loads the game module built
-  on your machine), `install-desktop-entry.sh`, `lib/` (see `lib/BUNDLED_LIBRARIES.txt`), `source/`, `python/`, `zig/`,
+  on your machine), `install-desktop-entry.sh`, `lib/` (see `lib/BUNDLED_LIBRARIES.txt`), `source/`, `python/`, optional `zig/`,
   `menu-backgrounds/`, `icons/` (the logo), `desktop/` (the desktop entry's template), `tools/`, `licenses/`.
-* Bundled: FFmpeg (LGPL, WMV/WMA only), SDL2 (zlib), FreeType (FTL), the Bochs softfloat library (LGPL-2.1+), Zig (MIT)
+* Bundled: FFmpeg (LGPL, WMV/WMA only), SDL2 (zlib), FreeType (FTL), the Bochs softfloat library (LGPL-2.1+), optional Zig (MIT)
   and CPython (PSF) for the first-start build.
 * From the system: glibc, libstdc++, zlib and the usual desktop libraries (OpenGL/EGL, X11 or Wayland, PulseAudio or
   ALSA). Headless systems may need `libgl1 libpulse0 libasound2 libdecor-0-0 libsamplerate0`.

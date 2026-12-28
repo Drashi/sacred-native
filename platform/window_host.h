@@ -12,6 +12,7 @@
 #include <memory>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <chrono>
 #include <map>
@@ -146,6 +147,9 @@ public:
     void inject_key(uint32_t window, const std::string& name, bool down);
     void inject_wheel(uint32_t window, int y);
     void inject_text(uint32_t window, const std::string& text);
+    // Tests: whether the host layout counts as a Latin one, whatever this machine uses.
+    void inject_latin_layout(bool latin) { latin_layout_ = latin; }
+
     HostInputState input_state();
     void set_event_notifier(std::function<void()> notifier);
     // QA: sees every key, mouse-button, wheel and focus-loss event on the SDL thread before the guest does (mouse
@@ -223,6 +227,8 @@ private:
     };
     std::map<uint32_t, LogicalWindow> logical_;
     bool fullscreen_key_held_ = false;
+    std::optional<bool> latin_layout_;
+    char typed_ = 0; // US-layout character of the key press whose text event is still to come (key_layout.h)
     WheelNotches wheel_notches_;
     void toggle_fullscreen(uint32_t window);
     std::map<uint32_t, std::unique_ptr<Renderer>> renderers_;

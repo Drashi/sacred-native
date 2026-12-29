@@ -521,7 +521,7 @@ if(SACRED_BUILD_GAME)
     endif()
     add_executable(sacred-native runtime/modules/main.cpp runtime/modules/profiler.cpp runtime/modules/machine.cpp
         runtime/modules/resolution.cpp runtime/modules/auto_pickup.cpp runtime/modules/autosave.cpp
-        runtime/modules/horse_key.cpp runtime/modules/item_compare.cpp
+        runtime/modules/held_order.cpp runtime/modules/horse_key.cpp runtime/modules/item_compare.cpp
         runtime/modules/town_portal.cpp
         runtime/modules/region_kills.cpp runtime/modules/shared_stash.cpp
         runtime/modules/gamepad_play.cpp

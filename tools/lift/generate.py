@@ -122,8 +122,9 @@ NATIVE_JUMPS[0x0045fbbc] = (0x0045fb68, f"rd32({QUEST_RUNES_ON:#x}u) && "
                                         f"sacred_quest_rune_reject(c->r[6], rd32(c->r[4] + 0x300u), "
                                         f"rd32({QUEST_RUNES_ON:#x}u))")
 # Fixes of the original's bugs (FIX_BUGS, runtime/sacred/native.c): the guest word the runtime sets in a single
-# player game, a bit for each fix (bit 0: the quest runes' class lists, bit 1: the saved animation parameters). It
-# follows the quest runes' word.
+# player game, a bit for each fix (bit 0: the quest runes' class lists, bit 1: the saved animation parameters, bit 2:
+# quest items after one without a name, bit 3: the weapon pictures of a loaded hero). It follows the quest runes'
+# word.
 FIX_BUGS_ON: Final = 0x01831FD4
 # rune_for_class (0x0045f410) picks from a fixed list per hero class, and five entries name another class's rune
 # (item record +0x6a: the art, whose class mask says who can read it): the Seraphim's list has 0x1521 (Lightning
@@ -146,6 +147,29 @@ NATIVE_STEPS[0x0044fda5] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x
 NATIVE_STEPS[0x0044fdda] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0x3ff0000000000000ull);"
 NATIVE_STEPS[0x0044fe0c] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) wr64(c->r[4] + 0x10u, 0);"
 NATIVE_STEPS[0x004500da] = f"if (rd32({FIX_BUGS_ON:#x}u) & 2u) sacred_animation_load(c->r[4]);"
+# cInventoryEntry::addMainQuestItem (0x005d8280) keeps pairs of item type and name key, and refuses a new pair when an
+# entry has the same type or a key of 0 (compared with EBX, which is 0, not with the new key). The right vase of The
+# Riddle in the Desert (quest 10260) gives item 4609 without a name, so its key is 0 and no quest item of any quest is
+# added after it. With bit 2 on the key test at 0x005d8409 is passed over and only the type counts; the entry with key
+# 0 stays, so a save that already holds one works again. The lookup (0x005d8490: type and key, either may match) has the
+# same mistake: callers that ask for a type alone pass key 0 (the drops at 0x0046f321 and 0x00498144 skip an item the
+# hero already has), and an entry with key 0 answers yes for every type. With bit 2 on key 0 (ESI) matches nothing.
+NATIVE_JUMPS[0x005d8409] = (0x005d840b, f"rd32({FIX_BUGS_ON:#x}u) & 4u")
+NATIVE_JUMPS[0x005d84ae] = (0x005d84b3, f"(rd32({FIX_BUGS_ON:#x}u) & 4u) && !c->r[6]")
+# cInventoryEntry's serializer (0x005dda30) writes and reads the weapon slots (0x78 bytes from +0xc18: 5 slots of 2
+# hands, each the item's number and the 64-bit handle of the model that shows it in the circle) as they lie in memory,
+# handles included. At the end of loading (0x005dde28) it queues the model of each slot for deletion and clears the
+# handle; the handle of the saving process then names whatever model of this one has the same number, and the circles
+# stay empty until the weapons are put in again. With bit 3 on the handles are cleared right after the block is read
+# (sacred_weapon_slots_load, runtime/sacred/native.c), so the game deletes only a model it has just made for the slot.
+NATIVE_STEPS[0x005ddc79] = f"if (rd32({FIX_BUGS_ON:#x}u) & 8u) sacred_weapon_slots_load(c->r[7]);"
+# cCreature's order receiver (0x0052e590) throws a move order (type 4) away while the creature performs an art
+# (+0x200 bit 4, 0x0052ee6d), and a held left button repeats the order only for a hero that already walks (0x0060f228):
+# pressed a moment too early the button does nothing until it is pressed again. HELD_ORDER is the guest address of the
+# runtime's block for the hero's last such order (runtime/modules/held_order.h) or 0; the orders of a living
+# hero pass 0x0052ec32 (creature in EBP, order in EBX).
+HELD_ORDER: Final = 0x01831FF0
+NATIVE_STEPS[0x0052ec32] = f"if (rd32({HELD_ORDER:#x}u)) sacred_held_order(rd32({HELD_ORDER:#x}u), c->r[5], c->r[3]);"
 # The shared stash (SHARED_STASH, runtime/modules/shared_stash.h): guest words the runtime writes and the generated
 # code reads, after the bug fixes' word. ON: nonzero in a single player game with the option on. VIEW: 0 while the
 # stash window shows the hero's own stash, else the inventory index of the shared one (0x20, one past the 32 entries
@@ -704,6 +728,9 @@ def generate(module: Module) -> list[str]:
         if not FIX_BUGS_ON + 4 <= SHARED_STASH_ON < SHARED_STASH_CLICK + 4 <= resolution.inset:
             raise SystemExit(f"{RESOLUTION_SITES}: the shared stash's words at {SHARED_STASH_ON:#x} are not free")
 
+        if not SHARED_STASH_CLICK + 4 <= HELD_ORDER < HELD_ORDER + 4 <= resolution.inset:
+            raise SystemExit(f"{RESOLUTION_SITES}: the held order's word {HELD_ORDER:#x} is not free")
+
     resolution_used: set[int] = set()
     hooks_used: set[int] = set()
 
@@ -756,6 +783,8 @@ def generate(module: Module) -> list[str]:
               "int sacred_quest_rune_reject(uint32_t type, uint32_t hero_class, uint32_t mode);\n"
               "uint32_t sacred_quest_rune_own_class(uint32_t type, uint32_t hero_class);\n"
               "void sacred_animation_load(uint32_t esp);\n"
+              "void sacred_weapon_slots_load(uint32_t entry);\n"
+              "void sacred_held_order(uint32_t block, uint32_t creature, uint32_t order);\n"
               "int sacred_shared_stash_holds(uint32_t entry, uint32_t object);\n"
               "int sacred_shared_stash_click(uint32_t event);\n"
               "int sacred_shared_stash_refuses(uint32_t ref);\n"

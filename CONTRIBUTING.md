@@ -27,7 +27,10 @@ with `-DSACRED_QA=OFF`.
 
 `tools/dist/make_bundle.sh` (or `cmake --build build/game --target bundle`) builds the release bundle for the host
 system: the runtime without game code (`-DSACRED_GAME_MODULE=ON`), the launcher, the translator with the recipe, a
-Python with its standard library only, Zig as a fallback compiler and the bundled libraries with their licenses.
+Python with its standard library only and the bundled libraries with their licenses. The first-start builder uses an
+available C compiler, or downloads the pinned Zig into the private profile cache. `BUNDLE_ZIG=1` includes Zig for an
+offline first-start build; the standard bundle leaves it out. Pins live in `data/toolchains.json` and the installer in
+`tools/launcher/toolchain.py` is shared by the runtime setup and the optional offline bundle.
 Users read `tools/dist/BUNDLE_README.md` (Linux) or `tools/dist/macos/BUNDLE_README.md`. On macOS the result is
 `dist/Sacred Native.app`, packed into `dist/sacred-native-macos-arm64.zip`; on Linux it is
 `dist/sacred-native-linux-arm64.tar.gz` or `dist/sacred-native-linux-x86_64.tar.gz`, after the machine. The logo is

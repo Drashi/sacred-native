@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <limits>
+#include <system_error>
 #include <thread>
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -201,6 +202,98 @@ Startup::Startup(Control& c, const Loader& loader, StartupEnvironment environmen
         if (!std::filesystem::exists(settings)) {
             std::filesystem::copy_file(std::filesystem::path(environment_.assets) / "Settings.cfg", settings);
         }
+
+        seed_heroes();
+    }
+}
+
+void Startup::seed_heroes() {
+    namespace fs = std::filesystem;
+    struct Staging {
+        fs::path path;
+        ~Staging() {
+            std::error_code error;
+            if (!path.empty()) {
+                fs::remove_all(path, error);
+            }
+        }
+    };
+
+    try {
+        // GOG's installer normally puts these exported heroes into Save. Seed existing profiles too, but only
+        // once: later exports and deliberate deletions must survive subsequent launches.
+        const auto marker = write_path(".gog-heroes-initialized");
+        if (fs::exists(fs::symlink_status(marker))) {
+            return;
+        }
+
+        const std::string source_name = "__support/save/save";
+        const auto directory = install_path(source_name);
+        if (!fs::is_directory(directory)) {
+            return;
+        }
+
+        std::map<std::string, fs::path> heroes;
+        for (const auto& entry : fs::directory_iterator(directory)) {
+            const auto name = basename(entry.path().filename().string());
+            if (name.size() != 10 || name.substr(0, 4) != "hero" || name.substr(6) != ".pax" || name[4] < '0' ||
+                name[4] > '9' || name[5] < '0' || name[5] > '9') {
+                continue;
+            }
+
+            if (!heroes.emplace(name, install_path(source_name + "/" + name)).second) {
+                throw GuestFault("case-colliding starter hero files");
+            }
+        }
+
+        if (heroes.empty()) {
+            return;
+        }
+
+        unsigned copied = 0;
+        for (const auto& hero : heroes) {
+            const auto name = "Save/" + hero.first;
+            // The effective view includes both the profile and a conventional installation's Save directory.
+            if (fs::exists(fs::symlink_status(read_path(name)))) {
+                continue;
+            }
+
+            if (!fs::is_regular_file(hero.second) || fs::file_size(hero.second) == 0) {
+                throw GuestFault("starter hero is empty or not a regular file: " + hero.second.string());
+            }
+
+            const auto destination = write_path(name);
+            std::string temporary = (destination.parent_path() / ".starter-hero-XXXXXX").string();
+            if (!mkdtemp(temporary.data())) {
+                throw std::system_error(errno, std::generic_category(), "cannot stage starter hero");
+            }
+
+            Staging staging{temporary};
+            const auto prepared = staging.path / "hero.pax";
+            fs::copy_file(hero.second, prepared);
+            // Publish a complete copy atomically without replacing an export that appeared during startup.
+            std::error_code error;
+            fs::create_hard_link(prepared, destination, error);
+            if (error && error != std::errc::file_exists) {
+                throw fs::filesystem_error("cannot install starter hero", destination, error);
+            }
+
+            copied += !error;
+        }
+
+        const int fd = open(marker.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0 && errno != EEXIST) {
+            throw std::system_error(errno, std::generic_category(), "cannot record starter hero initialization");
+        }
+
+        if (fd >= 0) {
+            close(fd);
+        }
+
+        std::fprintf(stderr, "PROFILE_HEROES initialized imported=%u source=%s\n", copied, directory.c_str());
+    } catch (const std::exception& error) {
+        // Missing optional installer data must not prevent the original game from starting.
+        std::fprintf(stderr, "PROFILE_HEROES initialization deferred: %s\n", error.what());
     }
 }
 

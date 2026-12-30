@@ -219,3 +219,10 @@ the project's logo as its icon, and the launcher and the game load the same logo
 and the Dock (`platform/app_icon.h`). The Linux bundle carries it beside a desktop entry that
 `install-desktop-entry.sh` installs for the current user; the windows' X11 class and Wayland app id
 (`sacred-native`) match the entry's `StartupWMClass`, so they group under it.
+
+The first-start builder tries the system C compiler, then an optional offline compiler. When neither works it
+downloads the pinned Zig (`data/toolchains.json`) into `toolchains/` beside the profile. The installer uses the
+bundled Python standard library: HTTPS, SHA-256 verification before extraction, bounded archive extraction, a
+private staging directory and an interprocess lock. The app remains unchanged. A current module is reused before
+compiler detection, so ordinary starts need neither a compiler nor network access. `BUNDLE_ZIG=1` produces an
+offline setup bundle with the same installer and pruning rules.

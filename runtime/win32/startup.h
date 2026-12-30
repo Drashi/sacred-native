@@ -110,6 +110,7 @@ private:
     void bind_virtual();
     void bind_locale();
     void bind_system();
+    void seed_heroes();
     bool imported(const char* dll, const char* symbol) const;
     std::map<uint32_t, uint32_t> page_protection_;
     void start_thread(const std::shared_ptr<GuestThread>& guest);

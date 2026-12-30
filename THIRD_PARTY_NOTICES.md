@@ -43,13 +43,15 @@ this repository at the tagged release.
 
 ## Tools shipped in release bundles
 
-For the first-start build of the game module a bundle carries two unmodified third-party tools, without the files
-that build does not need:
+For the first-start build of the game module a bundle carries CPython. It uses an available C compiler, or downloads
+the pinned Zig from its official distribution into the private profile cache. The optional offline bundle includes
+Zig too. These third-party tools omit files that the build does not need:
 
 - CPython 3.13 (PSF-2.0, `licenses/python-LICENSE.txt`), the `install_only_stripped` build of
   [python-build-standalone](https://github.com/astral-sh/python-build-standalone). That build links the libraries of
   its standard extension modules statically (OpenSSL, SQLite, libffi, bzip2, xz, zlib, expat, mpdecimal and others);
   their licenses are listed in that project's documentation.
-- Zig (MIT, `licenses/zig-LICENSE`) as a fallback C compiler. Its `lib/` directory contains code of other projects
+- Zig (MIT, `LICENSE` in the cached compiler, or `licenses/zig-LICENSE` in an offline bundle) as a fallback C compiler.
+  Pins: `data/toolchains.json`. Its `lib/` directory contains code of other projects
   under their own licenses: clang's headers and libunwind from LLVM (Apache-2.0 with LLVM exceptions) and the C
   library headers of the target (glibc on Linux, Apple's on macOS).

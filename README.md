@@ -62,7 +62,7 @@ Download the bundle for your system from the [releases page](https://github.com/
    ```
 
 3. Open **Sacred Native**. The compiler comes from Xcode's command line tools when they are installed, otherwise from
-   the bundled Zig.
+   Zig, downloaded automatically into the private profile cache when needed. No manual compiler installation is required.
 
 ### Linux (ARM64 and x86_64)
 
@@ -89,6 +89,10 @@ what it does, and writes a change into the profile's `Settings.cfg` at once.
 
 From a terminal the same works with `sacred-gold "/path/to/Sacred Gold"`: `./sacred-gold` on Linux,
 `"/Applications/Sacred Native.app/Contents/MacOS/sacred-gold"` on macOS.
+
+Underworld uses exported heroes of level 25 or higher. For GOG installations, Sacred Native initializes the supplied
+starter heroes from `__support/save/save/hero*.pax` into the profile's `Save` folder once, including existing profiles.
+Occupied export slots and saved campaigns are preserved. See [Underworld starter heroes](docs/notes/underworld-heroes.md).
 
 ### Where things live
 
@@ -124,6 +128,16 @@ Alt+Enter (Option+Enter on macOS) switches between window and fullscreen while y
   dialogs the D-pad jumps between the entries, and the inventory's tabs and windows have buttons of their own.
 
 All options are keys in the profile's `Settings.cfg` too; the bundle's `README.md` lists them.
+
+The launcher's Settings page has independent text and voice selectors, with **Default** and **Add...**.
+Import a `global.res` for text or a `sound.pak` for voices. The launcher
+validates and stores a private copy, asks before replacing an existing pack, and selects it without changing the
+other language. Translations are not included or downloaded automatically. Missing or incompatible packs fall back
+independently to embedded English text or installed voices. See
+[text and voice localization](docs/notes/localization.md) for usage, compatibility and format details.
+
+Preliminary macOS checks passed; thorough in-game validation, including existing saves and full text/voice coverage,
+is still pending.
 
 ## Building from source
 

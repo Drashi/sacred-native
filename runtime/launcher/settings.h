@@ -1,8 +1,10 @@
 #pragma once
-// The launcher's model of the options this project adds to Settings.cfg (and the one original key that matters with
-// them): what each key means for a player, the values it offers, and an editor for the file that keeps every other
-// line as the game wrote it. No SDL here, so the tests can use it (tests/launcher/settings_tests.cpp).
+// The launcher's model of its Settings.cfg options: what each key means for a player, the values it offers, and an
+// editor for the file that keeps every other line as the game wrote it. No SDL here, so the tests can use it
+// (tests/launcher/settings_tests.cpp).
 #include <filesystem>
+#include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -27,11 +29,11 @@ private:
 };
 
 struct Choice {
-    std::string value; // as written to Settings.cfg; "" means the key is left out (the default)
+    std::string value; // as written to Settings.cfg; "" means the key is left out
     std::string label;
 };
 
-enum class Section { display, look, graphics, gameplay };
+enum class Section { display, look, graphics, gameplay, language };
 
 // One option of the settings page with fixed choices. Values found in the file that are not among the choices (a
 // hand-edited FPS_LIMIT : 100) are added as an extra choice so that nothing is lost by opening the page.
@@ -39,7 +41,7 @@ struct Option {
     std::string key;
     Section section;
     std::string title, help;
-    std::vector<Choice> choices;              // the first is the default, value ""
+    std::vector<Choice> choices;              // the first is the default
     std::vector<std::string> same_as_default; // values that mean the default too (FPS_LIMIT : 60)
     std::string recommended; // what a new profile starts with and the Defaults button sets ("": the game's default)
     // Index of the choice the file's value stands for ("" for the default). Values are compared case-insensitively
@@ -49,6 +51,27 @@ struct Option {
 const std::vector<Option>& options();
 const Option* find_option(const std::string& key);
 const char* section_title(Section section);
+
+struct LanguageChoices {
+    std::vector<Choice> text, voices;
+    std::map<std::string, std::string> text_errors, voice_errors;
+    bool embedded_valid = false, installed_audio_valid = false;
+};
+// Only compatible files are offered. Rejected files retain a diagnostic; defaults remain available as fallbacks.
+// An optional decoded reference can be reused by callers; otherwise it is read from the supported Sacred.exe.
+LanguageChoices installed_language_choices(const std::filesystem::path& game, const std::filesystem::path& profile,
+                                           const std::vector<uint8_t>* reference = nullptr);
+const std::vector<Choice>& language_names();
+enum class LanguagePackKind { text, voices };
+struct LanguageImportResult {
+    bool imported = false, needs_replace = false;
+    std::string value, message;
+};
+// Validate, stage and atomically install a private copy. Existing packs require explicit replacement.
+LanguageImportResult import_language_pack(const std::filesystem::path& game, const std::filesystem::path& profile,
+                                          const std::filesystem::path& source, const std::string& language,
+                                          LanguagePackKind kind, bool replace = false,
+                                          const std::vector<uint8_t>* reference = nullptr);
 
 // The screen size: HD_WIDTH and HD_HEIGHT together. `fit` (no keys, fullscreen at the display's own size) and
 // `original` (no keys, 1024x768) differ only in the launcher (SACRED_HD_AUTO=0 for the original size).

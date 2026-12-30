@@ -221,6 +221,25 @@ int main() {
             require(!xml_parse_file(path.string(), rejected, error), std::string("rejects ") + bad);
         }
 
+        for (size_t depth : {size_t(256), size_t(257), size_t(50000)}) {
+            std::string nested;
+            for (size_t i = 0; i < depth; ++i) {
+                nested += "<x>";
+            }
+
+            for (size_t i = 0; i < depth; ++i) {
+                nested += "</x>";
+            }
+
+            write(path, nested);
+            XmlTreeDocument bounded;
+            const bool parsed = xml_parse_file(path.string(), bounded, error);
+            require(parsed == (depth == 256), "XML element depth boundary");
+            if (!parsed) {
+                require(error.find("nesting exceeds 256") != std::string::npos, "XML depth rejection diagnostic");
+            }
+        }
+
         std::filesystem::remove_all(directory);
         std::printf("XML_NATIVE_PASS checks=%u\n", checks);
         return 0;
